@@ -20,15 +20,19 @@ impl PageBasedThumbnailInput {
 		})
 	}
 
-	/// Validates the page for a book with this extension. Pages start at 1, and EPUB pages
-	/// after the cover are chapters, which can't be used as a thumbnail
+	/// Validates the page for a book with this extension. Pages start at 1, and reflowable
+	/// ebook pages after the cover are chapters, which can't be used as a thumbnail
 	pub fn page_for(&self, extension: &str) -> Result<i32> {
 		let page = self.page();
 		if page < 1 {
 			return Err("Invalid page".into());
 		}
-		if extension.eq_ignore_ascii_case("epub") && page > 1 {
-			return Err("Cannot set thumbnail from EPUB chapter".into());
+		if matches!(
+			extension.to_ascii_lowercase().as_str(),
+			"epub" | "fb2" | "fb2.zip"
+		) && page > 1
+		{
+			return Err("Cannot set thumbnail from ebook chapter".into());
 		}
 		Ok(page)
 	}
@@ -59,6 +63,10 @@ mod tests {
 		assert_eq!(input(0, Some(true)).page_for("EPUB").unwrap(), 1);
 		assert!(input(2, None).page_for("epub").is_err());
 		assert!(input(1, Some(true)).page_for("EPUB").is_err());
+		assert_eq!(input(1, None).page_for("fb2").unwrap(), 1);
+		assert_eq!(input(1, None).page_for("fb2.zip").unwrap(), 1);
+		assert!(input(2, None).page_for("fb2").is_err());
+		assert!(input(2, None).page_for("FB2.ZIP").is_err());
 		assert_eq!(input(2, None).page_for("cbz").unwrap(), 2);
 		assert!(input(0, None).page_for("cbz").is_err());
 		assert!(input(-1, Some(true)).page_for("cbz").is_err());

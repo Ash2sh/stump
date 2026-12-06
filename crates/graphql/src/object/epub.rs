@@ -119,11 +119,117 @@ impl Epub {
 	}
 
 	pub fn try_from(ident: media::MediaIdentSelect) -> Result<Self> {
+		let path = std::path::Path::new(ident.path.as_str());
+		if stump_core::fs_utils::is_fb2_path(path) {
+			return Self::try_from_fb2(ident);
+		}
+
 		let epub_file = EpubDoc::new(ident.path.as_str()).map_err(|e| {
 			tracing::error!("Error parsing epub file: {:?}", e);
 			"Error parsing epub file"
 		})?;
 		Self::try_from_with_epub(ident, epub_file)
+	}
+
+	fn try_from_fb2(ident: media::MediaIdentSelect) -> Result<Self> {
+		let pub_doc = stump_core::media::processor::fb2::load_fb2_publication(
+			std::path::Path::new(ident.path.as_str()),
+		)
+		.map_err(|e| {
+			tracing::error!("Error parsing fb2 file: {:?}", e);
+			"Error parsing fb2 file"
+		})?;
+
+		let spine = pub_doc
+			.chapters
+			.iter()
+			.map(|ch| SpineItem {
+				idref: ch.id.clone(),
+				id: Some(ch.id.clone()),
+				properties: None,
+				linear: true,
+			})
+			.collect();
+
+		let mut resources =
+			HashMap::with_capacity(pub_doc.chapters.len() + pub_doc.resources.len());
+		for ch in &pub_doc.chapters {
+			resources.insert(
+				ch.id.clone(),
+				(ch.package_path.clone(), "application/xhtml+xml".to_string()),
+			);
+		}
+		for (res_path, res) in &pub_doc.resources {
+			resources.insert(
+				res_path.clone(),
+				(res.package_path.clone(), res.mime.clone()),
+			);
+		}
+
+		let mut play_order = 0u32;
+		let toc = pub_doc
+			.toc
+			.iter()
+			.map(|entry| {
+				let content = fb2_toc_to_epub_content(entry, &mut play_order);
+				serde_json::to_string(&content).map_err(|e| e.into())
+			})
+			.collect::<Result<Vec<String>>>()?;
+
+		let mut metadata: HashMap<String, Vec<String>> = HashMap::new();
+		if let Some(ref title) = pub_doc.metadata.title {
+			metadata.insert("title".to_string(), vec![title.clone()]);
+		}
+		if !pub_doc.metadata.authors.is_empty() {
+			metadata.insert("creator".to_string(), pub_doc.metadata.authors.clone());
+		}
+		if let Some(ref lang) = pub_doc.metadata.language {
+			metadata.insert("language".to_string(), vec![lang.clone()]);
+		}
+		if let Some(ref desc) = pub_doc.metadata.annotation {
+			metadata.insert("description".to_string(), vec![desc.clone()]);
+		}
+		if let Some(ref publisher) = pub_doc.metadata.publisher {
+			metadata.insert("publisher".to_string(), vec![publisher.clone()]);
+		}
+		if let Some(id) = pub_doc
+			.metadata
+			.document_id
+			.as_ref()
+			.or(pub_doc.metadata.isbn.as_ref())
+		{
+			metadata.insert("identifier".to_string(), vec![id.clone()]);
+		}
+
+		Ok(Self {
+			media_id: ident.id,
+			spine,
+			resources,
+			toc,
+			metadata,
+			root_base: String::new(),
+			root_file: String::new(),
+			extra_css: Vec::new(),
+		})
+	}
+}
+
+fn fb2_toc_to_epub_content(
+	entry: &stump_core::media::processor::fb2::Fb2TocEntry,
+	play_order: &mut u32,
+) -> EpubContent {
+	let current_order = *play_order;
+	*play_order += 1;
+	let children = entry
+		.children
+		.iter()
+		.map(|c| fb2_toc_to_epub_content(c, play_order))
+		.collect();
+	EpubContent {
+		label: entry.label.clone(),
+		content: PathBuf::from(&entry.href),
+		children,
+		play_order: current_order,
 	}
 }
 
@@ -273,5 +379,40 @@ mod tests {
 			epub_doc,
 		);
 		assert!(epub.is_err());
+	}
+
+	#[test]
+	fn test_try_from_fb2() {
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join("book.fb2");
+		std::fs::write(
+			&path,
+			r#"<?xml version="1.0" encoding="utf-8"?>
+<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0">
+  <description><title-info>
+    <author><first-name>Test</first-name><last-name>Author</last-name></author>
+    <book-title>GraphQL FB2</book-title>
+    <lang>en</lang>
+  </title-info></description>
+  <body>
+    <section id="s1"><title><p>One</p></title><p>Body text</p></section>
+  </body>
+</FictionBook>"#,
+		)
+		.unwrap();
+
+		let epub = Epub::try_from(MediaIdentSelect {
+			id: "fb2-media-1".to_string(),
+			path: path.to_string_lossy().to_string(),
+		})
+		.expect("fb2 as Epub GraphQL object");
+
+		assert_eq!(epub.media_id, "fb2-media-1");
+		assert_eq!(epub.spine.len(), 1);
+		assert_eq!(epub.toc.len(), 1);
+		assert_eq!(
+			epub.metadata.get("title"),
+			Some(&vec!["GraphQL FB2".to_string()])
+		);
 	}
 }

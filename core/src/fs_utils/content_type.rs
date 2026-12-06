@@ -20,6 +20,10 @@ pub enum ContentType {
 	PDF,
 	#[strum(serialize = "application/epub+zip")]
 	EPUB_ZIP,
+	#[strum(serialize = "application/x-fictionbook+xml")]
+	FB2,
+	#[strum(serialize = "application/fb2+zip")]
+	FB2_ZIP,
 	#[strum(serialize = "application/zip")]
 	ZIP,
 	#[strum(serialize = "application/vnd.comicbook+zip")]
@@ -74,6 +78,29 @@ async fn infer_async_mime(path: &Path) -> Option<String> {
 		.flatten()
 }
 
+fn resolve_content_type(inferred_mime: Option<String>, path: &Path) -> ContentType {
+	let ext_ct = if crate::fs_utils::is_fb2_zip_path(path) {
+		ContentType::FB2_ZIP
+	} else {
+		ContentType::from_extension(
+			path.extension()
+				.unwrap_or_default()
+				.to_str()
+				.unwrap_or_default(),
+		)
+	};
+
+	match (ext_ct, inferred_mime.as_deref()) {
+		(ContentType::FB2_ZIP, None | Some("application/zip")) => ContentType::FB2_ZIP,
+		(ContentType::FB2, None | Some("text/xml") | Some("application/xml")) => {
+			ContentType::FB2
+		},
+		_ => inferred_mime
+			.map(|mime| mime.parse().unwrap_or_default())
+			.unwrap_or(ext_ct),
+	}
+}
+
 impl ContentType {
 	/// Infer the MIME type of a file extension.
 	///
@@ -91,6 +118,8 @@ impl ContentType {
 			"html" => ContentType::HTML,
 			"pdf" => ContentType::PDF,
 			"epub" => ContentType::EPUB_ZIP,
+			"fb2" => ContentType::FB2,
+			"fb2.zip" => ContentType::FB2_ZIP,
 			"zip" => ContentType::ZIP,
 			"cbz" => ContentType::COMIC_ZIP,
 			"rar" => ContentType::RAR,
@@ -205,30 +234,11 @@ impl ContentType {
 	/// assert_eq!(content_type, ContentType::PNG);
 	/// ```
 	pub fn from_path(path: &Path) -> ContentType {
-		infer_mime(path)
-			.map(|mime| mime.parse().unwrap_or_default())
-			.unwrap_or_else(|| {
-				ContentType::from_extension(
-					path.extension()
-						.unwrap_or_default()
-						.to_str()
-						.unwrap_or_default(),
-				)
-			})
+		resolve_content_type(infer_mime(path), path)
 	}
 
 	pub async fn from_path_async(path: &Path) -> ContentType {
-		infer_async_mime(path)
-			.await
-			.map(|mime| mime.parse().unwrap_or_default())
-			.unwrap_or_else(|| {
-				ContentType::from_extension(
-					path.extension()
-						.unwrap_or_default()
-						.to_str()
-						.unwrap_or_default(),
-				)
-			})
+		resolve_content_type(infer_async_mime(path).await, path)
 	}
 
 	/// Returns the string representation of the MIME type.
@@ -310,6 +320,8 @@ impl ContentType {
 		matches!(
 			(self, parent),
 			(ContentType::EPUB_ZIP, ContentType::ZIP)
+				| (ContentType::FB2_ZIP, ContentType::ZIP)
+				| (ContentType::FB2, ContentType::XML)
 				| (ContentType::COMIC_ZIP, ContentType::ZIP)
 				| (ContentType::COMIC_RAR, ContentType::RAR)
 		)
@@ -343,6 +355,16 @@ impl ContentType {
 		self == &ContentType::EPUB_ZIP
 	}
 
+	/// Returns true if the content type is FictionBook (`.fb2` or `.fb2.zip`).
+	pub fn is_fb2(&self) -> bool {
+		matches!(self, ContentType::FB2 | ContentType::FB2_ZIP)
+	}
+
+	/// Returns true if the content type is a reflowable ebook format (EPUB or FB2).
+	pub fn is_ebook(&self) -> bool {
+		self.is_epub() || self.is_fb2()
+	}
+
 	/// Returns the file extension of the content type. If the content type is unknown, then an
 	/// empty string is returned.
 	pub fn extension(&self) -> &str {
@@ -352,6 +374,8 @@ impl ContentType {
 			ContentType::HTML => "html",
 			ContentType::PDF => "pdf",
 			ContentType::EPUB_ZIP => "epub",
+			ContentType::FB2 => "fb2",
+			ContentType::FB2_ZIP => "fb2.zip",
 			ContentType::ZIP => "zip",
 			ContentType::COMIC_ZIP => "cbz",
 			ContentType::RAR => "rar",
@@ -408,6 +432,8 @@ impl TryFrom<ContentType> for image::ImageFormat {
 			ContentType::HTML => Err(unsupported_error("ContentType::HTML")),
 			ContentType::PDF => Err(unsupported_error("ContentType::PDF")),
 			ContentType::EPUB_ZIP => Err(unsupported_error("ContentType::EPUB_ZIP")),
+			ContentType::FB2 => Err(unsupported_error("ContentType::FB2")),
+			ContentType::FB2_ZIP => Err(unsupported_error("ContentType::FB2_ZIP")),
 			ContentType::ZIP => Err(unsupported_error("ContentType::ZIP")),
 			ContentType::COMIC_ZIP => Err(unsupported_error("ContentType::COMIC_ZIP")),
 			ContentType::RAR => Err(unsupported_error("ContentType::RAR")),
@@ -429,6 +455,8 @@ mod tests {
 		assert_eq!(ContentType::from_extension("html"), ContentType::HTML);
 		assert_eq!(ContentType::from_extension("pdf"), ContentType::PDF);
 		assert_eq!(ContentType::from_extension("epub"), ContentType::EPUB_ZIP);
+		assert_eq!(ContentType::from_extension("fb2"), ContentType::FB2);
+		assert_eq!(ContentType::from_extension("fb2.zip"), ContentType::FB2_ZIP);
 		assert_eq!(ContentType::from_extension("zip"), ContentType::ZIP);
 		assert_eq!(ContentType::from_extension("cbz"), ContentType::COMIC_ZIP);
 		assert_eq!(ContentType::from_extension("rar"), ContentType::RAR);
@@ -637,5 +665,53 @@ mod tests {
 		// Not EPUB archives
 		assert!(!ContentType::ZIP.is_epub());
 		assert!(!ContentType::COMIC_ZIP.is_epub());
+	}
+
+	#[test]
+	fn test_content_type_fb2() {
+		use std::io::Write;
+
+		assert!(ContentType::FB2.is_fb2());
+		assert!(ContentType::FB2_ZIP.is_fb2());
+		assert!(ContentType::FB2.is_ebook());
+		assert!(ContentType::FB2_ZIP.is_ebook());
+		assert!(!ContentType::FB2.is_image());
+		assert!(!ContentType::FB2_ZIP.is_image());
+		assert_eq!(
+			ContentType::FB2.mime_type(),
+			"application/x-fictionbook+xml"
+		);
+		assert_eq!(ContentType::FB2_ZIP.mime_type(), "application/fb2+zip");
+		assert_eq!(ContentType::FB2.extension(), "fb2");
+		assert_eq!(ContentType::FB2_ZIP.extension(), "fb2.zip");
+
+		let dir = tempfile::tempdir().unwrap();
+		let xml_fb2 = dir.path().join("sample.fb2");
+		std::fs::write(&xml_fb2, b"<?xml version=\"1.0\"?><FictionBook/>").unwrap();
+		assert_eq!(ContentType::from_path(&xml_fb2), ContentType::FB2);
+
+		let bom_fb2 = dir.path().join("bom.fb2");
+		std::fs::write(
+			&bom_fb2,
+			b"\xEF\xBB\xBF<?xml version=\"1.0\"?><FictionBook/>",
+		)
+		.unwrap();
+		assert_eq!(ContentType::from_path(&bom_fb2), ContentType::FB2);
+
+		let spoofed_fb2 = dir.path().join("spoofed.fb2");
+		std::fs::write(&spoofed_fb2, b"\x89PNG\r\n\x1a\n").unwrap();
+		assert_eq!(ContentType::from_path(&spoofed_fb2), ContentType::PNG);
+
+		let fb2_zip = dir.path().join("sample.fb2.zip");
+		{
+			let f = std::fs::File::create(&fb2_zip).unwrap();
+			let mut z = zip::ZipWriter::new(f);
+			z.start_file("sample.fb2", zip::write::FileOptions::<()>::default())
+				.unwrap();
+			z.write_all(b"<?xml version=\"1.0\"?><FictionBook/>")
+				.unwrap();
+			z.finish().unwrap();
+		}
+		assert_eq!(ContentType::from_path(&fb2_zip), ContentType::FB2_ZIP);
 	}
 }

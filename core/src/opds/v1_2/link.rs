@@ -22,16 +22,20 @@ pub enum OpdsLinkType {
 	OctetStream, // "application/octet-stream",
 	Zip,         // "application/zip"
 	Epub,        // "application/epub+zip"
+	Fb2,         // "application/x-fictionbook+xml"
+	Fb2Zip,      // "application/fb2+zip"
 	Search,      // "application/opensearchdescription+xml"
 }
 
 impl OpdsLinkType {
 	pub fn from_extension(extension: &str) -> Option<Self> {
-		match extension {
+		match extension.to_ascii_lowercase().as_str() {
 			"jpeg" | "jpg" => Some(OpdsLinkType::ImageJpeg),
 			"png" => Some(OpdsLinkType::ImagePng),
 			"gif" => Some(OpdsLinkType::ImageGif),
 			"epub" => Some(OpdsLinkType::Epub),
+			"fb2" => Some(OpdsLinkType::Fb2),
+			"fb2.zip" => Some(OpdsLinkType::Fb2Zip),
 			// TODO: RARs as ZIP??? Obviously for content type it's different, but does OPDS concern itself with that?
 			"zip" | "cbz" | "rar" | "cbr" => Some(OpdsLinkType::Zip),
 			_ => None,
@@ -67,6 +71,8 @@ impl OpdsEnumStr for OpdsLinkType {
 			OpdsLinkType::OctetStream => "application/octet-stream",
 			OpdsLinkType::Zip => "application/zip",
 			OpdsLinkType::Epub => "application/epub+zip",
+			OpdsLinkType::Fb2 => "application/x-fictionbook+xml",
+			OpdsLinkType::Fb2Zip => "application/fb2+zip",
 			OpdsLinkType::Search => "application/opensearchdescription+xml",
 		}
 	}

@@ -10,6 +10,8 @@ pub enum MediaProcessorError {
 	EpubDoc(#[from] epub::doc::DocError),
 	#[error("Failed to read epub file: {0}")]
 	EpubRead(String),
+	#[error("Failed to read fb2 document: {0}")]
+	Fb2Read(String),
 	#[error("The media file was not found")]
 	FileNotFound,
 	#[error("The media file is too small to process")]

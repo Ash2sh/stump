@@ -92,6 +92,7 @@ pub async fn run_http_server(config: StumpConfig) -> ServerResult<()> {
 	// tracking on the mobile app
 	let compression_predicate = DefaultPredicate::new()
 		.and(NotForContentType::const_new("application/epub"))
+		.and(NotForContentType::const_new("application/fb2+zip"))
 		.and(NotForContentType::const_new("application/zip"))
 		.and(NotForContentType::const_new("application/pdf"))
 		.and(NotForContentType::const_new("application/octet-stream"))

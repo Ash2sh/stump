@@ -22,6 +22,8 @@ export default function ExtensionSelect() {
 					{ label: 'ZIP', value: 'zip' },
 					{ label: 'RAR', value: 'rar' },
 					{ label: 'EPUB', value: 'epub' },
+					{ label: 'FB2', value: 'fb2' },
+					{ label: 'FB2.ZIP', value: 'fb2.zip' },
 					{ label: 'PDF', value: 'pdf' },
 				]}
 				{...form.register('extension')}

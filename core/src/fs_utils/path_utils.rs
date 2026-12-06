@@ -6,6 +6,25 @@ pub trait IsImage {
 	fn is_image(&self) -> bool;
 }
 
+/// Returns `true` if `path` has a compound `.fb2.zip` filename (case-insensitive)
+/// with a non-empty stem before `.fb2.zip`.
+pub fn is_fb2_zip_path(path: &Path) -> bool {
+	let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+		return false;
+	};
+	let lower = name.to_ascii_lowercase();
+	lower.len() > ".fb2.zip".len() && lower.ends_with(".fb2.zip")
+}
+
+/// Returns `true` if `path` points to an `.fb2` or `.fb2.zip` file (case-insensitive).
+pub fn is_fb2_path(path: &Path) -> bool {
+	is_fb2_zip_path(path)
+		|| path
+			.extension()
+			.and_then(|e| e.to_str())
+			.is_some_and(|ext| ext.eq_ignore_ascii_case("fb2"))
+}
+
 pub trait OsStrUtils {
 	fn try_to_string(&self) -> Option<String>;
 }
@@ -49,6 +68,17 @@ impl PathUtils for Path {
 				tracing::warn!(path = ?self, "Failed to get file name");
 				String::default()
 			});
+
+		if is_fb2_zip_path(self) {
+			let stem_len = file_name.len().saturating_sub(".fb2.zip".len());
+			let file_stem = file_name.get(..stem_len).unwrap_or(&file_name).to_string();
+			return FileParts {
+				file_name,
+				file_stem,
+				extension: "fb2.zip".to_string(),
+			};
+		}
+
 		let file_stem = self
 			.file_stem()
 			.and_then(OsStrUtils::try_to_string)
@@ -74,6 +104,10 @@ impl PathUtils for Path {
 	}
 
 	fn naive_content_type(&self) -> ContentType {
+		if is_fb2_zip_path(self) {
+			return ContentType::FB2_ZIP;
+		}
+
 		let extension = self
 			.extension()
 			.and_then(|e| e.to_str())
@@ -127,5 +161,45 @@ impl PathUtils for Path {
 	/// Returns true if the file is an image. This is a naive check based on the extension.
 	fn is_image(&self) -> bool {
 		self.naive_content_type().is_image()
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn test_is_fb2_path_variants() {
+		assert!(is_fb2_path(Path::new("/books/novel.fb2")));
+		assert!(is_fb2_path(Path::new("/books/Novel.FB2")));
+		assert!(is_fb2_path(Path::new("/books/novel.fb2.zip")));
+		assert!(is_fb2_path(Path::new("/books/Novel.FB2.ZIP")));
+		assert!(is_fb2_zip_path(Path::new("novel.fb2.zip")));
+		assert!(!is_fb2_zip_path(Path::new(".fb2.zip")));
+		assert!(!is_fb2_zip_path(Path::new("novel.fb2")));
+		assert!(!is_fb2_path(Path::new("novel.zip")));
+		assert!(!is_fb2_path(Path::new("novel.epub")));
+	}
+
+	#[test]
+	fn test_file_parts_fb2_zip() {
+		let parts = Path::new("/library/Война и мир.FB2.ZIP").file_parts();
+		assert_eq!(parts.file_name, "Война и мир.FB2.ZIP");
+		assert_eq!(parts.file_stem, "Война и мир");
+		assert_eq!(parts.extension, "fb2.zip");
+
+		let fb2_parts = Path::new("/library/story.fb2").file_parts();
+		assert_eq!(fb2_parts.file_stem, "story");
+		assert_eq!(fb2_parts.extension, "fb2");
+	}
+
+	#[test]
+	fn test_naive_content_type_fb2() {
+		assert_eq!(Path::new("book.fb2").naive_content_type(), ContentType::FB2);
+		assert_eq!(
+			Path::new("book.fb2.zip").naive_content_type(),
+			ContentType::FB2_ZIP
+		);
+		assert_eq!(Path::new("book.zip").naive_content_type(), ContentType::ZIP);
 	}
 }

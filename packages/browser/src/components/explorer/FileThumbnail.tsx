@@ -27,7 +27,8 @@ function getIconSrc(path: string, isDirectory: boolean, isDark: boolean): string
 		return isDark ? '/assets/icons/Folder.png' : '/assets/icons/Folder_Light.png'
 	}
 
-	const ext = path.split('.').pop()?.toLowerCase() ?? ''
+	const lowerPath = path.toLowerCase()
+	const ext = lowerPath.endsWith('.fb2.zip') ? 'fb2.zip' : (lowerPath.split('.').pop() ?? '')
 
 	if (ARCHIVE_EXTENSION.test(ext) || EBOOK_EXTENSION.test(ext)) {
 		return isDark ? '/assets/icons/Archive.png' : '/assets/icons/Archive_Light.png'

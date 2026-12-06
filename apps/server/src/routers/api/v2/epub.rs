@@ -211,6 +211,19 @@ async fn get_epub_resource(
 	let path = path.split_once('#').map(|(p, _)| p).unwrap_or(path);
 	let path_buf = PathBuf::from(path);
 
+	if stump_core::fs_utils::is_fb2_path(std::path::Path::new(&ebook.path)) {
+		let ebook_path = PathBuf::from(&ebook.path);
+		let resource = spawn_blocking(move || {
+			stump_core::media::processor::fb2::get_resource_by_path(
+				&ebook_path,
+				&path_buf,
+			)
+		})
+		.await
+		.map_err(|e| APIError::InternalServerError(e.to_string()))??;
+		return Ok(resource.into());
+	}
+
 	if let Some(parent) = path_buf.parent() {
 		if let Some(file_name) = path_buf.file_name() {
 			let root = parent.to_string_lossy().to_string();

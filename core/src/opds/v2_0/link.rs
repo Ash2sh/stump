@@ -94,6 +94,10 @@ pub enum OPDSLinkType {
 	Pdf,
 	#[serde(rename = "application/epub+zip")]
 	Epub,
+	#[serde(rename = "application/x-fictionbook+xml")]
+	Fb2,
+	#[serde(rename = "application/fb2+zip")]
+	Fb2Zip,
 	#[serde(rename = "application/opds-progression+json")]
 	Progression,
 	#[serde(rename = "application/xhtml+xml")]
@@ -111,6 +115,8 @@ impl From<ContentType> for OPDSLinkType {
 			ContentType::ZIP => OPDSLinkType::Zip,
 			ContentType::PDF => OPDSLinkType::Pdf,
 			ContentType::EPUB_ZIP => OPDSLinkType::Epub,
+			ContentType::FB2 => OPDSLinkType::Fb2,
+			ContentType::FB2_ZIP => OPDSLinkType::Fb2Zip,
 			ContentType::JPEG => OPDSLinkType::ImageJpeg,
 			ContentType::PNG => OPDSLinkType::ImagePng,
 			ContentType::GIF => OPDSLinkType::ImageGif,
@@ -566,6 +572,11 @@ mod tests {
 		assert_eq!(
 			OPDSLinkType::from(ContentType::EPUB_ZIP),
 			OPDSLinkType::Epub
+		);
+		assert_eq!(OPDSLinkType::from(ContentType::FB2), OPDSLinkType::Fb2);
+		assert_eq!(
+			OPDSLinkType::from(ContentType::FB2_ZIP),
+			OPDSLinkType::Fb2Zip
 		);
 		assert_eq!(
 			OPDSLinkType::from(ContentType::JPEG),

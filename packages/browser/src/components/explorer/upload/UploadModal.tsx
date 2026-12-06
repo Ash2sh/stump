@@ -126,10 +126,14 @@ export default function UploadModal() {
 
 	const { getRootProps, getInputProps, isFileDialogActive, isDragActive } = useDropzone({
 		accept: {
-			'application/zip': uploadType === 'books' ? ['.zip', '.cbz'] : ['.zip'],
+			'application/zip': uploadType === 'books' ? ['.zip', '.cbz', '.fb2.zip'] : ['.zip'],
 			...(uploadType === 'books'
 				? {
+						'application/x-zip-compressed': ['.zip', '.fb2.zip'],
 						'application/epub+zip': ['.epub'],
+						'application/x-fictionbook+xml': ['.fb2'],
+						'application/xml': ['.fb2'],
+						'text/xml': ['.fb2'],
 						'application/pdf': [],
 						'application/vnd.comicbook+zip': ['.cbz'],
 						'application/vnd.comicbook-rar': ['.cbr'],

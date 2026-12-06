@@ -1,5 +1,5 @@
 use std::{
-	io::{BufReader, Read, Seek},
+	io::{Read, Seek},
 	path::{Path, PathBuf},
 };
 
@@ -841,8 +841,8 @@ fn validate_series_upload_contents(
 fn validate_zip_file(zip_file: &mut ZipFile) -> Result<()> {
 	/// Any file extension not in this list will trigger an error
 	const ALLOWED_EXTENSIONS: &[&str] = &[
-		"cbr", "cbz", "epub", "pdf", "xml", "json", "png", "jpg", "jpeg", "webp", "gif",
-		"heif", "jxl", "avif",
+		"cbr", "cbz", "epub", "fb2", "pdf", "xml", "json", "png", "jpg", "jpeg", "webp",
+		"gif", "heif", "jxl", "avif",
 	];
 
 	/// Any inferred mime type not in this list will trigger an error
@@ -867,6 +867,25 @@ fn validate_zip_file(zip_file: &mut ZipFile) -> Result<()> {
 		return Err("Series zip contained a malformed path".into());
 	};
 
+	if stump_core::fs_utils::is_fb2_zip_path(&enclosed_path) {
+		let mut magic_bytes = [0u8; 5];
+		zip_file
+			.read_exact(&mut magic_bytes)
+			.map_err(|_| "Failed to read first five bytes of zip file.".to_string())?;
+		let inferred_type = infer::get(&magic_bytes)
+			.ok_or(format!(
+				"Unable to infer type for zip contents {enclosed_path:?}"
+			))?
+			.mime_type();
+		if inferred_type != "application/zip" {
+			return Err(format!(
+				"Zip contents {enclosed_path:?} has a disallowed mime type: {inferred_type}, expected application/zip"
+			)
+			.into());
+		}
+		return Ok(());
+	}
+
 	let extension = enclosed_path
 		.extension()
 		.and_then(|ext| ext.to_str())
@@ -877,6 +896,19 @@ fn validate_zip_file(zip_file: &mut ZipFile) -> Result<()> {
 		return Err(format!(
 			"Zip contents {enclosed_path:?} has a disallowed extension, permitted extensions are: {ALLOWED_EXTENSIONS:?}"
 		).into());
+	}
+
+	if extension == "fb2" {
+		let mut buf = Vec::new();
+		zip_file
+			.by_ref()
+			.take(64 * 1024)
+			.read_to_end(&mut buf)
+			.map_err(|_| "Failed to read fb2 entry from zip file.".to_string())?;
+		stump_core::media::processor::fb2::validate_fb2_bytes(&buf).map_err(|e| {
+			format!("Zip contents {enclosed_path:?} is not valid FB2: {e}")
+		})?;
+		return Ok(());
 	}
 
 	// Read first five bytes from which to infer content type
@@ -903,8 +935,23 @@ fn validate_zip_file(zip_file: &mut ZipFile) -> Result<()> {
 /// A helper function to validate the file used for a books upload, this function
 /// will return an error if the file is not the appropriate file type.
 fn validate_book_file(value: &mut UploadValue) -> Result<()> {
+	let file_name = value.filename.clone();
+	validate_book_reader(&file_name, &mut value.content)
+}
+
+fn read_prefix_and_rewind<R: Read + Seek>(
+	file: &mut R,
+	max_bytes: usize,
+) -> std::io::Result<Vec<u8>> {
+	let mut buf = Vec::with_capacity(max_bytes.min(64 * 1024));
+	file.by_ref().take(max_bytes as u64).read_to_end(&mut buf)?;
+	file.rewind()?;
+	Ok(buf)
+}
+
+fn validate_book_reader<R: Read + Seek>(file_name: &str, file: &mut R) -> Result<()> {
 	/// Any file extension not in this list will trigger an error
-	const ALLOWED_EXTENSIONS: &[&str] = &["cbr", "cbz", "epub", "pdf"];
+	const ALLOWED_EXTENSIONS: &[&str] = &["cbr", "cbz", "epub", "fb2", "fb2.zip", "pdf"];
 
 	/// Any inferred mime type not in this list will trigger an error
 	const ALLOWED_TYPES: &[&str] = &[
@@ -915,8 +962,26 @@ fn validate_book_file(value: &mut UploadValue) -> Result<()> {
 		"application/pdf",
 	];
 
-	let file_name = value.filename.clone();
-	let extension = Path::new(&file_name)
+	if stump_core::fs_utils::is_fb2_zip_path(Path::new(file_name)) {
+		let magic_bytes = read_prefix_and_rewind(file, 5)?;
+
+		let inferred_type = infer::get(&magic_bytes)
+			.ok_or_else(|| format!("Unable to infer type for file {file_name}"))?
+			.mime_type();
+		if inferred_type != "application/zip" {
+			return Err(format!(
+				"File {file_name} has a disallowed mime type: {inferred_type}, expected application/zip"
+			)
+			.into());
+		}
+
+		stump_core::media::processor::fb2::validate_fb2_zip_reader(&mut *file)
+			.map_err(|e| format!("Invalid FB2.ZIP file {file_name}: {e}"))?;
+		file.rewind()?;
+		return Ok(());
+	}
+
+	let extension = Path::new(file_name)
 		.extension()
 		.and_then(|ext| ext.to_str())
 		.map(str::to_ascii_lowercase)
@@ -928,12 +993,15 @@ fn validate_book_file(value: &mut UploadValue) -> Result<()> {
 		).into());
 	}
 
-	let file = &mut value.content;
-	let magic_bytes = BufReader::new(&*file)
-		.bytes()
-		.take(5)
-		.collect::<Result<Vec<_>, _>>()?;
-	file.rewind()?;
+	if extension == "fb2" {
+		let header_bytes = read_prefix_and_rewind(file, 64 * 1024)?;
+
+		stump_core::media::processor::fb2::validate_fb2_bytes(&header_bytes)
+			.map_err(|e| format!("Invalid FB2 file {file_name}: {e}"))?;
+		return Ok(());
+	}
+
+	let magic_bytes = read_prefix_and_rewind(file, 5)?;
 
 	let inferred_type = infer::get(&magic_bytes)
 		.ok_or_else(|| format!("Unable to infer type for file {file_name}"))?
@@ -1215,5 +1283,70 @@ mod tests {
 			get_series_path("/data/library-hahacannotfoolme", "My Series", &library)
 				.is_err()
 		);
+	}
+
+	#[test]
+	fn test_validate_book_reader_fb2_and_fb2_zip() {
+		use std::io::Write;
+
+		let xml = br#"<?xml version="1.0" encoding="utf-8"?><FictionBook><description/><body/></FictionBook>"#;
+		let mut fb2_cursor = std::io::Cursor::new(xml.to_vec());
+		assert!(validate_book_reader("book.fb2", &mut fb2_cursor).is_ok());
+
+		let mut spoofed = std::io::Cursor::new(b"\x89PNG\r\n\x1a\n".to_vec());
+		assert!(validate_book_reader("spoof.fb2", &mut spoofed).is_err());
+
+		let temp_zip = tempfile::NamedTempFile::new().unwrap();
+		{
+			let mut z = zip::ZipWriter::new(temp_zip.reopen().unwrap());
+			z.start_file("book.fb2", zip::write::FileOptions::<()>::default())
+				.unwrap();
+			z.write_all(xml).unwrap();
+			z.finish().unwrap();
+		}
+		let mut zf = temp_zip.reopen().unwrap();
+		assert!(validate_book_reader("book.fb2.zip", &mut zf).is_ok());
+
+		let mut regular_zip = temp_zip.reopen().unwrap();
+		assert!(validate_book_reader("not-allowed.zip", &mut regular_zip).is_err());
+
+		let bad_fb2_zip = tempfile::NamedTempFile::new().unwrap();
+		{
+			let mut z = zip::ZipWriter::new(bad_fb2_zip.reopen().unwrap());
+			z.start_file("notes.txt", zip::write::FileOptions::<()>::default())
+				.unwrap();
+			z.write_all(b"plain text").unwrap();
+			z.finish().unwrap();
+		}
+		let mut bzf = bad_fb2_zip.reopen().unwrap();
+		assert!(validate_book_reader("bad.fb2.zip", &mut bzf).is_err());
+	}
+
+	#[test]
+	fn test_validate_zip_file_allows_fb2_and_rejects_spoof() {
+		use std::io::Write;
+
+		let temp_series = tempfile::NamedTempFile::new().unwrap();
+		{
+			let mut z = zip::ZipWriter::new(temp_series.reopen().unwrap());
+			z.start_file("good.fb2", zip::write::FileOptions::<()>::default())
+				.unwrap();
+			z.write_all(b"<?xml version=\"1.0\"?><FictionBook><body/></FictionBook>")
+				.unwrap();
+			z.start_file("bad.fb2", zip::write::FileOptions::<()>::default())
+				.unwrap();
+			z.write_all(b"<html><body>nope</body></html>").unwrap();
+			z.finish().unwrap();
+		}
+
+		let mut archive = ZipArchive::new(temp_series.reopen().unwrap()).unwrap();
+		{
+			let mut good = archive.by_name("good.fb2").unwrap();
+			assert!(validate_zip_file(&mut good).is_ok());
+		}
+		{
+			let mut bad = archive.by_name("bad.fb2").unwrap();
+			assert!(validate_zip_file(&mut bad).is_err());
+		}
 	}
 }

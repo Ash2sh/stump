@@ -7,6 +7,7 @@ import { useMediaMatch } from 'rooks'
 
 import { EntityImage } from '@/components/entity'
 import { usePreferences } from '@/hooks/usePreferences'
+import { isEbookExtension } from '@/utils/readingProgress'
 
 type Props = {
 	selectedPage?: number
@@ -24,8 +25,8 @@ export default function BookPageGrid({
 	onSelectPage,
 }: Props) {
 	const [scrollElement, setScrollElement] = useState<HTMLDivElement | null>(null)
-	// EPUB pages past the cover are chapters, which the server rejects as a thumbnail
-	const selectablePages = extension.toLowerCase() === 'epub' ? 1 : pages
+	// Ebook pages past the cover are chapters, which the server rejects as a thumbnail
+	const selectablePages = isEbookExtension(extension) ? 1 : pages
 
 	return (
 		<div className="h-96 w-full flex-1">

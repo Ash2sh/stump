@@ -1,4 +1,8 @@
-use std::{fs::File, io::BufReader, path::PathBuf};
+use std::{
+	fs::File,
+	io::BufReader,
+	path::{Path, PathBuf},
+};
 
 use epub::doc::{EpubDoc, NavPoint};
 use models::shared::readium::{
@@ -8,6 +12,11 @@ use models::shared::readium::{
 };
 use quick_xml::Reader;
 use quick_xml::events::Event;
+
+use crate::{
+	fs_utils::is_fb2_path,
+	media::processor::fb2::{Fb2Publication, Fb2TocEntry, load_fb2_publication},
+};
 
 use super::error::ReadiumError;
 
@@ -47,6 +56,11 @@ impl ReadiumManifestGenerator {
 	}
 
 	pub fn generate_manifest(&self) -> Result<RWPManifest, ReadiumError> {
+		let source_path = Path::new(&self.epub_path);
+		if is_fb2_path(source_path) {
+			return self.generate_fb2_manifest(source_path);
+		}
+
 		let mut epub = EpubDoc::new(&self.epub_path)
 			.map_err(|e| ReadiumError::EpubOpen(e.to_string()))?;
 
@@ -111,8 +125,13 @@ impl ReadiumManifestGenerator {
 		Ok(resource_metas)
 	}
 
-	/// Generate a positions list for the EPUB
+	/// Generate a positions list for the EPUB or FB2 publication.
 	pub fn generate_positions(&self) -> Result<RWPMPositions, ReadiumError> {
+		let source_path = Path::new(&self.epub_path);
+		if is_fb2_path(source_path) {
+			return self.generate_fb2_positions(source_path);
+		}
+
 		let mut epub = EpubDoc::new(&self.epub_path)
 			.map_err(|e| ReadiumError::EpubOpen(e.to_string()))?;
 
@@ -392,10 +411,223 @@ impl ReadiumManifestGenerator {
 	pub fn enumerate_spine_for_positions(
 		&self,
 	) -> Result<Vec<SpinePositionMeta>, ReadiumError> {
+		let source_path = Path::new(&self.epub_path);
+		if is_fb2_path(source_path) {
+			let pub_doc = load_fb2_publication(source_path)
+				.map_err(|e| ReadiumError::EpubRead(e.to_string()))?;
+			return Ok(enumerate_fb2_spine_for_positions(&pub_doc));
+		}
+
 		let mut epub = EpubDoc::new(&self.epub_path)
 			.map_err(|e| ReadiumError::EpubOpen(e.to_string()))?;
 		enumerate_spine_for_positions_at(&mut epub)
 	}
+
+	fn generate_fb2_manifest(&self, path: &Path) -> Result<RWPManifest, ReadiumError> {
+		let pub_doc = load_fb2_publication(path)
+			.map_err(|e| ReadiumError::EpubRead(e.to_string()))?;
+
+		let title = pub_doc.metadata.title.clone().unwrap_or_else(|| {
+			path.file_stem()
+				.map(|s| s.to_string_lossy().to_string())
+				.unwrap_or_else(|| "Untitled".to_string())
+		});
+
+		let mut meta_builder = RWPMMetadataBuilder::default();
+		meta_builder
+			.title(title)
+			.author(pub_doc.metadata.authors.clone())
+			.number_of_pages(pub_doc.chapters.len() as u32)
+			.reading_progression("ltr");
+
+		if let Some(id) = pub_doc
+			.metadata
+			.document_id
+			.as_ref()
+			.or(pub_doc.metadata.isbn.as_ref())
+		{
+			meta_builder.identifier(id.clone());
+		}
+		if let Some(publisher) = &pub_doc.metadata.publisher {
+			meta_builder.publisher(publisher.clone());
+		}
+		if let Some(language) = &pub_doc.metadata.language {
+			meta_builder.language(language.clone());
+		}
+		if let Some(published) = pub_doc.metadata.formatted_published_date() {
+			meta_builder.published(published);
+		}
+		if let Some(description) = &pub_doc.metadata.annotation {
+			meta_builder.description(description.clone());
+		}
+
+		let metadata = meta_builder
+			.build()
+			.map_err(|e| ReadiumError::EpubRead(e.to_string()))?;
+		let links = self.generate_links()?;
+
+		let reading_order = pub_doc
+			.chapters
+			.iter()
+			.map(|ch| {
+				let mut builder = RWPMLinkBuilder::default();
+				builder
+					.href(self.resource_url(&ch.package_path))
+					.media_type("application/xhtml+xml");
+				if let Some(ref title) = ch.title {
+					builder.title(title.clone());
+				}
+				builder
+					.build()
+					.map_err(|e| ReadiumError::EpubRead(e.to_string()))
+			})
+			.collect::<Result<Vec<_>, _>>()?;
+
+		let resources = pub_doc
+			.resources
+			.values()
+			.map(|res| {
+				let mut builder = RWPMLinkBuilder::default();
+				builder
+					.href(self.resource_url(&res.package_path))
+					.media_type(res.mime.clone());
+				if pub_doc.cover_resource_path.as_deref()
+					== Some(res.package_path.as_str())
+				{
+					builder.rel(vec!["cover".to_string()]);
+				}
+				builder
+					.build()
+					.map_err(|e| ReadiumError::EpubRead(e.to_string()))
+			})
+			.collect::<Result<Vec<_>, _>>()?;
+
+		let toc = pub_doc
+			.toc
+			.iter()
+			.map(|entry| self.fb2_toc_to_link(entry))
+			.collect::<Result<Vec<_>, _>>()?;
+
+		RWPManifestBuilder::default()
+			.metadata(metadata)
+			.links(links)
+			.reading_order(reading_order)
+			.resources(resources)
+			.toc(toc)
+			.build()
+			.map_err(|e| ReadiumError::EpubRead(e.to_string()))
+	}
+
+	fn fb2_toc_to_link(&self, entry: &Fb2TocEntry) -> Result<RWPMLink, ReadiumError> {
+		let children = entry
+			.children
+			.iter()
+			.map(|c| self.fb2_toc_to_link(c))
+			.collect::<Result<Vec<_>, _>>()?;
+		RWPMLinkBuilder::default()
+			.href(self.resource_url(&entry.href))
+			.media_type("application/xhtml+xml")
+			.title(&entry.label)
+			.children(children)
+			.build()
+			.map_err(|e| ReadiumError::EpubRead(e.to_string()))
+	}
+
+	fn generate_fb2_positions(&self, path: &Path) -> Result<RWPMPositions, ReadiumError> {
+		let pub_doc = load_fb2_publication(path)
+			.map_err(|e| ReadiumError::EpubRead(e.to_string()))?;
+
+		let spine_items: Vec<SpineItemMetadata> = pub_doc
+			.chapters
+			.iter()
+			.map(|ch| {
+				let position_count =
+					((ch.xhtml.len() as f64 / PAGE_LENGTH as f64).ceil() as usize).max(1);
+				SpineItemMetadata {
+					package_path: ch.package_path.clone(),
+					media_type: "application/xhtml+xml".to_string(),
+					title: ch.title.clone(),
+					position_count,
+				}
+			})
+			.collect();
+
+		let total_positions: usize = spine_items.iter().map(|r| r.position_count).sum();
+		if total_positions == 0 {
+			return Ok(RWPMPositions::default());
+		}
+
+		let mut positions = Vec::with_capacity(total_positions);
+		let mut book_position: usize = 1;
+		for meta in spine_items {
+			let href = self.resource_url(&meta.package_path);
+			for i in 0..meta.position_count {
+				let progression = i as f64 / meta.position_count as f64;
+				let total_progression =
+					(book_position - 1) as f64 / total_positions as f64;
+				let locations = RWPMPositionLocationsBuilder::default()
+					.position(book_position as u32)
+					.progression(progression)
+					.total_progression(total_progression)
+					.build()
+					.map_err(|e| ReadiumError::Builder(e.to_string()))?;
+				let mut builder = RWPMPositionBuilder::default();
+				builder
+					.href(href.clone())
+					.media_type(meta.media_type.clone())
+					.locations(locations);
+				if i == 0 {
+					if let Some(ref title) = meta.title {
+						builder.title(title.clone());
+					}
+				}
+				positions.push(
+					builder
+						.build()
+						.map_err(|e| ReadiumError::Builder(e.to_string()))?,
+				);
+				book_position += 1;
+			}
+		}
+
+		RWPMPositionsBuilder::default()
+			.total(positions.len() as u32)
+			.positions(positions)
+			.build()
+			.map_err(|e| ReadiumError::Builder(e.to_string()))
+	}
+}
+
+pub(crate) fn enumerate_fb2_spine_for_positions(
+	pub_doc: &Fb2Publication,
+) -> Vec<SpinePositionMeta> {
+	let total_size: usize = pub_doc
+		.chapters
+		.iter()
+		.map(|ch| ch.xhtml.len())
+		.sum::<usize>()
+		.max(1);
+	let mut cumulative_size: usize = 0;
+
+	pub_doc
+		.chapters
+		.iter()
+		.enumerate()
+		.map(|(idx, ch)| {
+			let size = ch.xhtml.len();
+			let total_progression = cumulative_size as f64 / total_size as f64;
+			cumulative_size += size;
+			SpinePositionMeta {
+				spine_index: idx,
+				package_path: ch.package_path.clone(),
+				media_type: "application/xhtml+xml".to_string(),
+				title: ch.title.clone(),
+				size,
+				position: (idx + 1) as u32,
+				total_progression,
+			}
+		})
+		.collect()
 }
 
 /// Absolute `/resource/{path}` href for a package-relative EPUB path.
@@ -954,6 +1186,43 @@ mod tests {
 		assert!(positions.total >= 1);
 		assert_eq!(positions.total as usize, positions.positions.len());
 		assert!(positions.positions[0].href.contains("/resource/"));
+		assert_eq!(positions.positions[0].locations.position, 1);
+	}
+
+	#[test]
+	fn test_generate_fb2_manifest_and_positions() {
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join("sample.fb2");
+		std::fs::write(
+			&path,
+			r#"<?xml version="1.0" encoding="utf-8"?>
+<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0">
+  <description><title-info>
+    <author><first-name>Ada</first-name><last-name>Lovelace</last-name></author>
+    <book-title>Notes on Engines</book-title>
+    <lang>en</lang>
+  </title-info></description>
+  <body>
+    <section><title><p>Part I</p></title><p>Analytical engine text.</p></section>
+  </body>
+</FictionBook>"#,
+		)
+		.unwrap();
+
+		let base = "https://example.com/api/v2/epub/fb2-1";
+		let generator = ReadiumManifestGenerator::new(path.to_string_lossy(), base);
+		let manifest = generator.generate_manifest().expect("fb2 manifest");
+		assert_eq!(manifest.metadata.title, "Notes on Engines");
+		assert_eq!(manifest.metadata.author, vec!["Ada Lovelace".to_string()]);
+		assert_eq!(manifest.reading_order.len(), 1);
+		assert!(
+			manifest.reading_order[0]
+				.href
+				.contains("/resource/chapters/")
+		);
+
+		let positions = generator.generate_positions().expect("fb2 positions");
+		assert!(positions.total >= 1);
 		assert_eq!(positions.positions[0].locations.position, 1);
 	}
 }

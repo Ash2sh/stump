@@ -70,9 +70,12 @@ impl Media {
 
 #[ComplexObject]
 impl Media {
-	/// If the media is an epub, this will return the parsed epub data from the file
+	/// If the media is an epub or fb2 ebook, this will return the parsed ebook data from the file
 	async fn ebook(&self) -> Result<Option<Epub>> {
-		if self.model.extension.to_lowercase() != "epub" {
+		if !matches!(
+			self.model.extension.to_lowercase().as_str(),
+			"epub" | "fb2" | "fb2.zip"
+		) {
 			return Ok(None);
 		}
 

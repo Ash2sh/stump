@@ -10,14 +10,15 @@ use crate::{
 	config::StumpConfig,
 	fs_utils::{ContentType, FileParts, PathUtils},
 	media::processor::{
-		error::MediaProcessorError, pdf::PdfProcessor, rar::RarProcessor,
-		zip::ZipProcessor,
+		error::MediaProcessorError, fb2::Fb2Processor, pdf::PdfProcessor,
+		rar::RarProcessor, zip::ZipProcessor,
 	},
 	metadata::ProcessedMediaMetadata,
 };
 
 pub mod epub;
 pub mod error;
+pub mod fb2;
 mod pdf;
 mod rar;
 mod zip;
@@ -160,7 +161,9 @@ async fn get_processor(
 	);
 
 	match (mime.as_str(), extension.to_lowercase().as_str()) {
-		("application/zip" | "application/vnd.comicbook+zip", ext) if ext != "epub" => {
+		("application/zip" | "application/vnd.comicbook+zip", ext)
+			if ext != "epub" && ext != "fb2.zip" =>
+		{
 			Ok(Box::new(ZipProcessor))
 		},
 		("application/vnd.rar" | "application/vnd.comicbook-rar", _) => {
@@ -168,6 +171,11 @@ async fn get_processor(
 		},
 		("application/epub+zip", _) => Ok(Box::new(EpubProcessor)),
 		("application/zip", "epub") => Ok(Box::new(EpubProcessor)),
+		("application/x-fictionbook+xml" | "application/fb2+zip", _) => {
+			Ok(Box::new(Fb2Processor))
+		},
+		("application/zip", "fb2.zip") => Ok(Box::new(Fb2Processor)),
+		("application/xml", "fb2") => Ok(Box::new(Fb2Processor)),
 		("application/pdf", _) => Ok(Box::new(PdfProcessor::new(config.clone()))),
 		_ => Err(MediaProcessorError::UnsupportedFile(
 			path.display().to_string(),
@@ -296,5 +304,15 @@ mod tests {
 			Err(e) => e,
 		};
 		assert!(matches!(error, MediaProcessorError::UnsupportedFile(_)));
+	}
+
+	#[tokio::test]
+	async fn test_get_processor_fb2_and_fb2_zip() {
+		let config = StumpConfig::debug();
+		let fb2 = Path::new("/fake/path/book.fb2");
+		assert!(get_processor(fb2, &config).await.is_ok());
+
+		let fb2_zip = Path::new("/fake/path/book.fb2.zip");
+		assert!(get_processor(fb2_zip, &config).await.is_ok());
 	}
 }
