@@ -643,8 +643,11 @@ export default function Screen() {
 
 	const currentProgressPage = useMemo(() => book.readProgress?.page || 1, [book.readProgress?.page])
 	const offlineUri = useMemo(
-		() => (record ? `${booksDirectory(serverId)}/${record.filename}` : undefined),
-		[record, serverId],
+		() =>
+			record && book?.extension.toLowerCase() === 'epub'
+				? `${booksDirectory(serverId)}/${record.filename}`
+				: undefined,
+		[record, serverId, book?.extension],
 	)
 
 	if (!book || isLoadingRecord) return null

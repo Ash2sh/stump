@@ -27,10 +27,8 @@ impl PageBasedThumbnailInput {
 		if page < 1 {
 			return Err("Invalid page".into());
 		}
-		if matches!(
-			extension.to_ascii_lowercase().as_str(),
-			"epub" | "fb2" | "fb2.zip"
-		) && page > 1
+		if stump_core::fs_utils::ContentType::from_extension(extension).is_ebook()
+			&& page > 1
 		{
 			return Err("Cannot set thumbnail from ebook chapter".into());
 		}

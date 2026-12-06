@@ -30,6 +30,8 @@ pub enum MediaProcessorError {
 	PdfRenderFailed,
 	#[error("The page requested was not found in the media file")]
 	PageNotFound,
+	#[error("The requested resource was not found: {0}")]
+	ResourceNotFound(String),
 	#[error("An unknown error occurred: {0}")]
 	Unknown(String),
 	#[error("An unrar error occurred: {0}")]

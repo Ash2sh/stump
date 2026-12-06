@@ -6,25 +6,6 @@ pub trait IsImage {
 	fn is_image(&self) -> bool;
 }
 
-/// Returns `true` if `path` has a compound `.fb2.zip` filename (case-insensitive)
-/// with a non-empty stem before `.fb2.zip`.
-pub fn is_fb2_zip_path(path: &Path) -> bool {
-	let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-		return false;
-	};
-	let lower = name.to_ascii_lowercase();
-	lower.len() > ".fb2.zip".len() && lower.ends_with(".fb2.zip")
-}
-
-/// Returns `true` if `path` points to an `.fb2` or `.fb2.zip` file (case-insensitive).
-pub fn is_fb2_path(path: &Path) -> bool {
-	is_fb2_zip_path(path)
-		|| path
-			.extension()
-			.and_then(|e| e.to_str())
-			.is_some_and(|ext| ext.eq_ignore_ascii_case("fb2"))
-}
-
 pub trait OsStrUtils {
 	fn try_to_string(&self) -> Option<String>;
 }
@@ -57,6 +38,11 @@ pub trait PathUtils {
 	fn is_supported(&self) -> bool;
 	/// Returns true if the file is an image.
 	fn is_image(&self) -> bool;
+	/// Returns `true` if `self` has a compound `.fb2.zip` filename (case-insensitive)
+	/// with a non-empty stem before `.fb2.zip`.
+	fn is_fb2_zip_path(&self) -> bool;
+	/// Returns `true` if `self` points to an `.fb2` or `.fb2.zip` file (case-insensitive).
+	fn is_fb2_path(&self) -> bool;
 }
 
 impl PathUtils for Path {
@@ -69,7 +55,7 @@ impl PathUtils for Path {
 				String::default()
 			});
 
-		if is_fb2_zip_path(self) {
+		if self.is_fb2_zip_path() {
 			let stem_len = file_name.len().saturating_sub(".fb2.zip".len());
 			let file_stem = file_name.get(..stem_len).unwrap_or(&file_name).to_string();
 			return FileParts {
@@ -104,7 +90,7 @@ impl PathUtils for Path {
 	}
 
 	fn naive_content_type(&self) -> ContentType {
-		if is_fb2_zip_path(self) {
+		if self.is_fb2_zip_path() {
 			return ContentType::FB2_ZIP;
 		}
 
@@ -144,7 +130,9 @@ impl PathUtils for Path {
 	/// infer can determine the file type, and a loose extension-based check when infer cannot.
 	fn is_supported(&self) -> bool {
 		let content_type = ContentType::from_path(self);
-		content_type != ContentType::UNKNOWN && !content_type.is_image()
+		content_type != ContentType::UNKNOWN
+			&& !content_type.is_image()
+			&& content_type != ContentType::CSS
 	}
 
 	/// Returns true when the scanner should not persist the file to the database.
@@ -162,6 +150,23 @@ impl PathUtils for Path {
 	fn is_image(&self) -> bool {
 		self.naive_content_type().is_image()
 	}
+
+	fn is_fb2_zip_path(&self) -> bool {
+		let Some(name) = self.file_name().and_then(|n| n.to_str()) else {
+			return false;
+		};
+		const SUFFIX: &[u8] = b".fb2.zip";
+		name.len() > SUFFIX.len()
+			&& name.as_bytes()[name.len() - SUFFIX.len()..].eq_ignore_ascii_case(SUFFIX)
+	}
+
+	fn is_fb2_path(&self) -> bool {
+		self.is_fb2_zip_path()
+			|| self
+				.extension()
+				.and_then(|e| e.to_str())
+				.is_some_and(|ext| ext.eq_ignore_ascii_case("fb2"))
+	}
 }
 
 #[cfg(test)]
@@ -170,15 +175,21 @@ mod tests {
 
 	#[test]
 	fn test_is_fb2_path_variants() {
-		assert!(is_fb2_path(Path::new("/books/novel.fb2")));
-		assert!(is_fb2_path(Path::new("/books/Novel.FB2")));
-		assert!(is_fb2_path(Path::new("/books/novel.fb2.zip")));
-		assert!(is_fb2_path(Path::new("/books/Novel.FB2.ZIP")));
-		assert!(is_fb2_zip_path(Path::new("novel.fb2.zip")));
-		assert!(!is_fb2_zip_path(Path::new(".fb2.zip")));
-		assert!(!is_fb2_zip_path(Path::new("novel.fb2")));
-		assert!(!is_fb2_path(Path::new("novel.zip")));
-		assert!(!is_fb2_path(Path::new("novel.epub")));
+		assert!(Path::new("/books/novel.fb2").is_fb2_path());
+		assert!(Path::new("/books/Novel.FB2").is_fb2_path());
+		assert!(Path::new("/books/novel.fb2.zip").is_fb2_path());
+		assert!(Path::new("/books/Novel.FB2.ZIP").is_fb2_path());
+		assert!(Path::new("novel.fb2.zip").is_fb2_zip_path());
+		assert!(!Path::new(".fb2.zip").is_fb2_zip_path());
+		assert!(!Path::new("novel.fb2").is_fb2_zip_path());
+		assert!(!Path::new("novel.zip").is_fb2_path());
+		assert!(!Path::new("novel.epub").is_fb2_path());
+	}
+
+	#[test]
+	fn test_css_is_not_supported_media() {
+		assert!(!Path::new("style.css").is_supported());
+		assert!(Path::new("style.css").is_default_ignored());
 	}
 
 	#[test]

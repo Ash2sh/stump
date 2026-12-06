@@ -4,7 +4,7 @@ use std::path::Path;
 use strum::{Display, EnumString};
 use tokio::task::spawn_blocking;
 
-use crate::CoreError;
+use crate::{CoreError, fs_utils::PathUtils};
 
 /// [`ContentType`] is an enum that represents the HTTP content type supported by Stump
 #[allow(non_camel_case_types)]
@@ -12,10 +12,12 @@ use crate::CoreError;
 pub enum ContentType {
 	#[strum(serialize = "application/xhtml+xml")]
 	XHTML,
-	#[strum(serialize = "application/xml")]
+	#[strum(to_string = "application/xml", serialize = "text/xml")]
 	XML,
 	#[strum(serialize = "text/html")]
 	HTML,
+	#[strum(serialize = "text/css")]
+	CSS,
 	#[strum(serialize = "application/pdf")]
 	PDF,
 	#[strum(serialize = "application/epub+zip")]
@@ -79,25 +81,19 @@ async fn infer_async_mime(path: &Path) -> Option<String> {
 }
 
 fn resolve_content_type(inferred_mime: Option<String>, path: &Path) -> ContentType {
-	let ext_ct = if crate::fs_utils::is_fb2_zip_path(path) {
-		ContentType::FB2_ZIP
-	} else {
-		ContentType::from_extension(
-			path.extension()
-				.unwrap_or_default()
-				.to_str()
-				.unwrap_or_default(),
-		)
-	};
+	let ext_ct = path.naive_content_type();
+	let inferred_ct = inferred_mime
+		.as_deref()
+		.and_then(|mime| mime.parse::<ContentType>().ok());
 
-	match (ext_ct, inferred_mime.as_deref()) {
-		(ContentType::FB2_ZIP, None | Some("application/zip")) => ContentType::FB2_ZIP,
-		(ContentType::FB2, None | Some("text/xml") | Some("application/xml")) => {
-			ContentType::FB2
+	match (inferred_ct, ext_ct) {
+		(Some(bytes_ct), ext)
+			if ext != ContentType::UNKNOWN && ext.is_subtype_of(bytes_ct) =>
+		{
+			ext
 		},
-		_ => inferred_mime
-			.map(|mime| mime.parse().unwrap_or_default())
-			.unwrap_or(ext_ct),
+		(Some(bytes_ct), _) => bytes_ct,
+		(None, ext) => ext,
 	}
 }
 
@@ -116,6 +112,7 @@ impl ContentType {
 			"xhtml" => ContentType::XHTML,
 			"xml" => ContentType::XML,
 			"html" => ContentType::HTML,
+			"css" => ContentType::CSS,
 			"pdf" => ContentType::PDF,
 			"epub" => ContentType::EPUB_ZIP,
 			"fb2" => ContentType::FB2,
@@ -372,6 +369,7 @@ impl ContentType {
 			ContentType::XHTML => "xhtml",
 			ContentType::XML => "xml",
 			ContentType::HTML => "html",
+			ContentType::CSS => "css",
 			ContentType::PDF => "pdf",
 			ContentType::EPUB_ZIP => "epub",
 			ContentType::FB2 => "fb2",
@@ -430,6 +428,7 @@ impl TryFrom<ContentType> for image::ImageFormat {
 			ContentType::XHTML => Err(unsupported_error("ContentType::XHTML")),
 			ContentType::XML => Err(unsupported_error("ContentType::XML")),
 			ContentType::HTML => Err(unsupported_error("ContentType::HTML")),
+			ContentType::CSS => Err(unsupported_error("ContentType::CSS")),
 			ContentType::PDF => Err(unsupported_error("ContentType::PDF")),
 			ContentType::EPUB_ZIP => Err(unsupported_error("ContentType::EPUB_ZIP")),
 			ContentType::FB2 => Err(unsupported_error("ContentType::FB2")),
@@ -682,6 +681,10 @@ mod tests {
 			"application/x-fictionbook+xml"
 		);
 		assert_eq!(ContentType::FB2_ZIP.mime_type(), "application/fb2+zip");
+		assert_eq!(ContentType::CSS.mime_type(), "text/css");
+		assert_eq!(ContentType::CSS.extension(), "css");
+		assert_eq!("text/xml".parse::<ContentType>().unwrap(), ContentType::XML);
+		assert_eq!(ContentType::XML.mime_type(), "application/xml");
 		assert_eq!(ContentType::FB2.extension(), "fb2");
 		assert_eq!(ContentType::FB2_ZIP.extension(), "fb2.zip");
 

@@ -241,7 +241,8 @@ impl From<MediaProcessorError> for APIError {
 		match error {
 			MediaProcessorError::CoverNotFound
 			| MediaProcessorError::PageNotFound
-			| MediaProcessorError::FileNotFound => APIError::NotFound(error.to_string()),
+			| MediaProcessorError::FileNotFound
+			| MediaProcessorError::ResourceNotFound(_) => APIError::NotFound(error.to_string()),
 			_ => APIError::InternalServerError(error.to_string()),
 		}
 	}
@@ -395,6 +396,14 @@ mod tests {
 	#[test]
 	fn test_missing_cover_is_not_found() {
 		let error = APIError::from(MediaProcessorError::CoverNotFound);
+		assert_eq!(error.status_code(), StatusCode::NOT_FOUND);
+	}
+
+	#[test]
+	fn test_missing_resource_is_not_found() {
+		let error = APIError::from(MediaProcessorError::ResourceNotFound(
+			"chapters/missing.xhtml".to_string(),
+		));
 		assert_eq!(error.status_code(), StatusCode::NOT_FOUND);
 	}
 

@@ -5,6 +5,7 @@
 //! locators that the web reader can navigate directly.
 
 use std::{
+	borrow::Cow,
 	collections::HashMap,
 	fs::File,
 	io::{BufReader, Read},
@@ -13,7 +14,7 @@ use std::{
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use epub::doc::EpubDoc;
-use quick_xml::{Reader, escape::unescape, events::Event, name::QName};
+use quick_xml::{Reader, escape::unescape, events::Event};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use tokio_util::sync::CancellationToken;
@@ -21,12 +22,13 @@ use zip::ZipArchive;
 
 use super::error::ReadiumError;
 use crate::{
-	fs_utils::is_fb2_path,
+	fs_utils::PathUtils,
 	media::processor::fb2::load_fb2_publication,
 	readium::generator::{
-		enumerate_fb2_spine_for_positions, enumerate_spine_for_positions_at,
-		rwpm_resource_url,
+		SpinePositionMeta, enumerate_fb2_spine_for_positions,
+		enumerate_spine_for_positions_at, rwpm_resource_url,
 	},
+	utils::xml::{local_name_ascii_lower, normalize_whitespace, resolve_xml_entity},
 };
 
 pub const EPUB_SEARCH_MIN_QUERY_LEN: usize = 2;
@@ -186,6 +188,12 @@ pub struct EpubSearchLocatorText {
 	pub after: String,
 }
 
+enum SpineItemBytes<'a> {
+	Bytes(Cow<'a, [u8]>),
+	Skip { truncated: bool },
+	StopTruncated,
+}
+
 /// Search an EPUB package for a literal, case-insensitive query.
 pub fn search_epub(
 	epub_path: &str,
@@ -206,8 +214,8 @@ pub fn search_epub(
 		}
 	}
 
-	if is_fb2_path(Path::new(epub_path)) {
-		return search_fb2(epub_path, base_url, &options, &query, &query_fp, cancel);
+	if Path::new(epub_path).is_fb2_path() {
+		return search_fb2(epub_path, base_url, &options, query, &query_fp, cancel);
 	}
 
 	let mut epub =
@@ -232,6 +240,129 @@ pub fn search_epub(
 		.sum::<usize>()
 		.max(1);
 
+	execute_spine_search(
+		raw_spine_len,
+		&spine_meta_by_index,
+		total_spine_size,
+		base_url,
+		&options,
+		query,
+		&query_fp,
+		cancel,
+		|meta, bytes_scanned| {
+			if !is_searchable_mime(&meta.media_type) {
+				return Ok(SpineItemBytes::Skip { truncated: false });
+			}
+
+			let zip_path = package_path_for_zip(&meta.package_path);
+			let Some(entry_index) = find_zip_index(&zip_indices, &zip_path) else {
+				tracing::warn!(path = %zip_path, "spine resource missing from zip; skipping");
+				return Ok(SpineItemBytes::Skip { truncated: false });
+			};
+
+			let uncompressed = match archive.by_index(entry_index) {
+				Ok(file) => file.size() as usize,
+				Err(error) => {
+					tracing::warn!(path = %zip_path, %error, "failed to inspect spine resource; skipping");
+					return Ok(SpineItemBytes::Skip { truncated: true });
+				},
+			};
+
+			if uncompressed == 0 || uncompressed > EPUB_SEARCH_MAX_ITEM_BYTES {
+				tracing::warn!(
+					path = %zip_path,
+					uncompressed,
+					max = EPUB_SEARCH_MAX_ITEM_BYTES,
+					"skipping oversized or empty spine item"
+				);
+				return Ok(SpineItemBytes::Skip { truncated: true });
+			}
+
+			if bytes_scanned.saturating_add(uncompressed)
+				> EPUB_SEARCH_MAX_DECOMPRESSED_BYTES
+			{
+				return Ok(SpineItemBytes::StopTruncated);
+			}
+
+			match read_zip_entry_bounded(&mut archive, entry_index, uncompressed, cancel)
+			{
+				Ok(bytes) => Ok(SpineItemBytes::Bytes(Cow::Owned(bytes))),
+				Err(EpubSearchError::Cancelled) => Err(EpubSearchError::Cancelled),
+				Err(error) => {
+					tracing::warn!(path = %zip_path, %error, "failed to read spine resource; skipping");
+					Ok(SpineItemBytes::Skip { truncated: true })
+				},
+			}
+		},
+	)
+}
+
+fn search_fb2(
+	fb2_path: &str,
+	base_url: &str,
+	options: &EpubSearchOptions,
+	query: String,
+	query_fp: &str,
+	cancel: &CancellationToken,
+) -> Result<EpubSearchResponse, EpubSearchError> {
+	let pub_doc = load_fb2_publication(Path::new(fb2_path))
+		.map_err(|e| ReadiumError::EpubRead(e.to_string()))?;
+	let raw_spine_len = pub_doc.chapters.len();
+	let spine_meta = enumerate_fb2_spine_for_positions(&pub_doc);
+	let spine_meta_by_index: HashMap<usize, _> = spine_meta
+		.iter()
+		.map(|meta| (meta.spine_index, meta))
+		.collect();
+	let total_spine_size = spine_meta
+		.iter()
+		.map(|meta| meta.size)
+		.sum::<usize>()
+		.max(1);
+
+	execute_spine_search(
+		raw_spine_len,
+		&spine_meta_by_index,
+		total_spine_size,
+		base_url,
+		options,
+		query,
+		query_fp,
+		cancel,
+		|meta, bytes_scanned| {
+			let Some(chapter) = pub_doc.chapters.get(meta.spine_index) else {
+				return Ok(SpineItemBytes::Skip { truncated: false });
+			};
+			let chapter_bytes = chapter.xhtml.as_bytes();
+			if chapter_bytes.is_empty()
+				|| chapter_bytes.len() > EPUB_SEARCH_MAX_ITEM_BYTES
+			{
+				return Ok(SpineItemBytes::Skip { truncated: true });
+			}
+			if bytes_scanned.saturating_add(chapter_bytes.len())
+				> EPUB_SEARCH_MAX_DECOMPRESSED_BYTES
+			{
+				return Ok(SpineItemBytes::StopTruncated);
+			}
+			Ok(SpineItemBytes::Bytes(Cow::Borrowed(chapter_bytes)))
+		},
+	)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn execute_spine_search<'a, F>(
+	raw_spine_len: usize,
+	spine_meta_by_index: &HashMap<usize, &SpinePositionMeta>,
+	total_spine_size: usize,
+	base_url: &str,
+	options: &EpubSearchOptions,
+	query: String,
+	query_fp: &str,
+	cancel: &CancellationToken,
+	mut read_item: F,
+) -> Result<EpubSearchResponse, EpubSearchError>
+where
+	F: FnMut(&SpinePositionMeta, usize) -> Result<SpineItemBytes<'a>, EpubSearchError>,
+{
 	let start_spine = options
 		.cursor
 		.as_ref()
@@ -270,7 +401,7 @@ pub fn search_epub(
 			next_cursor = Some(EpubSearchCursor {
 				spine_index: spine_index as u32,
 				text_offset: 0,
-				query_fp: query_fp.clone(),
+				query_fp: query_fp.to_string(),
 			});
 			break;
 		}
@@ -281,68 +412,27 @@ pub fn search_epub(
 			continue;
 		};
 
-		if !is_searchable_mime(&meta.media_type) {
-			start_text_offset = 0;
-			continue;
-		}
-
-		let zip_path = package_path_for_zip(&meta.package_path);
-		let entry_index = match find_zip_index(&zip_indices, &zip_path) {
-			Some(idx) => idx,
-			None => {
-				tracing::warn!(path = %zip_path, "spine resource missing from zip; skipping");
-				start_text_offset = 0;
-				continue;
-			},
-		};
-
-		let uncompressed = match archive.by_index(entry_index) {
-			Ok(file) => file.size() as usize,
-			Err(error) => {
-				tracing::warn!(path = %zip_path, %error, "failed to inspect spine resource; skipping");
-				truncated = true;
-				start_text_offset = 0;
-				continue;
-			},
-		};
-
-		if uncompressed == 0 || uncompressed > EPUB_SEARCH_MAX_ITEM_BYTES {
-			tracing::warn!(
-				path = %zip_path,
-				uncompressed,
-				max = EPUB_SEARCH_MAX_ITEM_BYTES,
-				"skipping oversized or empty spine item"
-			);
-			truncated = true;
-			start_text_offset = 0;
-			continue;
-		}
-
-		if bytes_scanned.saturating_add(uncompressed) > EPUB_SEARCH_MAX_DECOMPRESSED_BYTES
-		{
-			truncated = true;
-			next_cursor = Some(EpubSearchCursor {
-				spine_index: meta.spine_index as u32,
-				text_offset: 0,
-				query_fp: query_fp.clone(),
-			});
-			break;
-		}
-
-		let bytes =
-			match read_zip_entry_bounded(&mut archive, entry_index, uncompressed, cancel)
-			{
-				Ok(bytes) => bytes,
-				Err(EpubSearchError::Cancelled) => {
-					return Err(EpubSearchError::Cancelled);
-				},
-				Err(error) => {
-					tracing::warn!(path = %zip_path, %error, "failed to read spine resource; skipping");
+		let bytes = match read_item(meta, bytes_scanned)? {
+			SpineItemBytes::Bytes(bytes) => bytes,
+			SpineItemBytes::Skip {
+				truncated: item_truncated,
+			} => {
+				if item_truncated {
 					truncated = true;
-					start_text_offset = 0;
-					continue;
-				},
-			};
+				}
+				start_text_offset = 0;
+				continue;
+			},
+			SpineItemBytes::StopTruncated => {
+				truncated = true;
+				next_cursor = Some(EpubSearchCursor {
+					spine_index: meta.spine_index as u32,
+					text_offset: 0,
+					query_fp: query_fp.to_string(),
+				});
+				break;
+			},
+		};
 		bytes_scanned += bytes.len();
 
 		let plain = extract_searchable_text(&bytes);
@@ -357,178 +447,6 @@ pub fn search_epub(
 			0
 		};
 
-		let matches = find_literal_matches_ci(&plain, &needle, resume);
-
-		for (emitted_in_spine, (match_start, match_end)) in
-			matches.into_iter().enumerate()
-		{
-			if cancel.is_cancelled() {
-				return Err(EpubSearchError::Cancelled);
-			}
-			if emitted_in_spine >= EPUB_SEARCH_MAX_MATCHES_PER_SPINE {
-				break;
-			}
-			if results.len() >= options.limit {
-				next_cursor = Some(EpubSearchCursor {
-					spine_index: meta.spine_index as u32,
-					text_offset: match_start as u32,
-					query_fp: query_fp.clone(),
-				});
-				break;
-			}
-
-			let (before, highlight, after) =
-				build_excerpt(&plain, match_start, match_end, EPUB_SEARCH_EXCERPT_RADIUS);
-			let excerpt = format!("{before}{highlight}{after}");
-			let progression = if plain.is_empty() {
-				0.0
-			} else {
-				(match_start as f64 / plain.len() as f64).clamp(0.0, 1.0)
-			};
-			let weight = meta.size as f64 / total_spine_size as f64;
-			let total_progression =
-				(meta.total_progression + progression * weight).clamp(0.0, 1.0);
-
-			results.push(EpubSearchResult {
-				excerpt,
-				spine_index: meta.spine_index as u32,
-				locator: EpubSearchLocator {
-					href: rwpm_resource_url(base_url, &meta.package_path),
-					media_type: meta.media_type.clone(),
-					title: meta.title.clone(),
-					chapter_title: meta.title.clone(),
-					locations: EpubSearchLocatorLocations {
-						position: meta.position,
-						progression,
-						total_progression,
-						fragments: None,
-					},
-					text: EpubSearchLocatorText {
-						before,
-						highlight,
-						after,
-					},
-				},
-			});
-		}
-
-		if results.len() >= options.limit {
-			// If we filled the page mid-spine, cursor already set above when breaking.
-			// If we exhausted matches in this spine, resume at the next spine.
-			if next_cursor.is_none() {
-				let next_index = meta.spine_index.saturating_add(1);
-				if next_index < raw_spine_len {
-					next_cursor = Some(EpubSearchCursor {
-						spine_index: next_index as u32,
-						text_offset: 0,
-						query_fp: query_fp.clone(),
-					});
-				}
-			}
-			break;
-		}
-
-		start_text_offset = 0;
-	}
-
-	Ok(EpubSearchResponse {
-		query,
-		results,
-		next_cursor: next_cursor.map(|c| c.encode()).transpose()?,
-		truncated,
-	})
-}
-
-fn search_fb2(
-	fb2_path: &str,
-	base_url: &str,
-	options: &EpubSearchOptions,
-	query: &str,
-	query_fp: &str,
-	cancel: &CancellationToken,
-) -> Result<EpubSearchResponse, EpubSearchError> {
-	let pub_doc = load_fb2_publication(Path::new(fb2_path))
-		.map_err(|e| ReadiumError::EpubRead(e.to_string()))?;
-	let raw_spine_len = pub_doc.chapters.len();
-	let spine_meta = enumerate_fb2_spine_for_positions(&pub_doc);
-	let total_spine_size = spine_meta
-		.iter()
-		.map(|meta| meta.size)
-		.sum::<usize>()
-		.max(1);
-
-	let start_spine = options
-		.cursor
-		.as_ref()
-		.map(|c| c.spine_index as usize)
-		.unwrap_or(0);
-	let mut start_text_offset = options
-		.cursor
-		.as_ref()
-		.map(|c| c.text_offset as usize)
-		.unwrap_or(0);
-
-	if options.cursor.is_some() && start_spine >= raw_spine_len {
-		return Err(EpubSearchError::InvalidCursor);
-	}
-
-	let needle = query.to_lowercase();
-	let mut results = Vec::new();
-	let mut truncated = false;
-	let mut bytes_scanned = 0usize;
-	let mut next_cursor: Option<EpubSearchCursor> = None;
-
-	for (spine_items_scanned, meta) in spine_meta.iter().skip(start_spine).enumerate() {
-		if cancel.is_cancelled() {
-			return Err(EpubSearchError::Cancelled);
-		}
-		if results.len() >= options.limit {
-			break;
-		}
-		if spine_items_scanned >= EPUB_SEARCH_MAX_SPINE_ITEMS {
-			truncated = true;
-			next_cursor = Some(EpubSearchCursor {
-				spine_index: meta.spine_index as u32,
-				text_offset: 0,
-				query_fp: query_fp.to_string(),
-			});
-			break;
-		}
-
-		let Some(chapter) = pub_doc.chapters.get(meta.spine_index) else {
-			start_text_offset = 0;
-			continue;
-		};
-		let chapter_bytes = chapter.xhtml.as_bytes();
-		if chapter_bytes.is_empty() || chapter_bytes.len() > EPUB_SEARCH_MAX_ITEM_BYTES {
-			truncated = true;
-			start_text_offset = 0;
-			continue;
-		}
-		if bytes_scanned.saturating_add(chapter_bytes.len())
-			> EPUB_SEARCH_MAX_DECOMPRESSED_BYTES
-		{
-			truncated = true;
-			next_cursor = Some(EpubSearchCursor {
-				spine_index: meta.spine_index as u32,
-				text_offset: 0,
-				query_fp: query_fp.to_string(),
-			});
-			break;
-		}
-		bytes_scanned += chapter_bytes.len();
-
-		let plain = extract_searchable_text(chapter_bytes);
-		if plain.is_empty() {
-			start_text_offset = 0;
-			continue;
-		}
-
-		let resume = if meta.spine_index == start_spine {
-			start_text_offset.min(plain.len())
-		} else {
-			0
-		};
 		let matches = find_literal_matches_ci(&plain, &needle, resume);
 
 		for (emitted_in_spine, (match_start, match_end)) in
@@ -585,6 +503,8 @@ fn search_fb2(
 		}
 
 		if results.len() >= options.limit {
+			// If we filled the page mid-spine, cursor already set above when breaking.
+			// If we exhausted matches in this spine, resume at the next spine.
 			if next_cursor.is_none() {
 				let next_index = meta.spine_index.saturating_add(1);
 				if next_index < raw_spine_len {
@@ -597,11 +517,12 @@ fn search_fb2(
 			}
 			break;
 		}
+
 		start_text_offset = 0;
 	}
 
 	Ok(EpubSearchResponse {
-		query: query.to_string(),
+		query,
 		results,
 		next_cursor: next_cursor.map(|c| c.encode()).transpose()?,
 		truncated,
@@ -710,7 +631,7 @@ pub(crate) fn extract_searchable_text(bytes: &[u8]) -> String {
 	loop {
 		match reader.read_event_into(&mut buf) {
 			Ok(Event::Start(e)) => {
-				let local = local_name(e.name());
+				let local = local_name_ascii_lower(e.name().as_ref());
 				if is_skip_tag(&local) {
 					skip_depth += 1;
 				} else if skip_depth == 0 && is_block_tag(&local) {
@@ -718,13 +639,13 @@ pub(crate) fn extract_searchable_text(bytes: &[u8]) -> String {
 				}
 			},
 			Ok(Event::Empty(e)) => {
-				let local = local_name(e.name());
+				let local = local_name_ascii_lower(e.name().as_ref());
 				if skip_depth == 0 && (is_block_tag(&local) || local == "br") {
 					push_boundary(&mut out);
 				}
 			},
 			Ok(Event::End(e)) => {
-				let local = local_name(e.name());
+				let local = local_name_ascii_lower(e.name().as_ref());
 				if is_skip_tag(&local) {
 					skip_depth = skip_depth.saturating_sub(1);
 				} else if skip_depth == 0 && is_block_tag(&local) {
@@ -743,7 +664,7 @@ pub(crate) fn extract_searchable_text(bytes: &[u8]) -> String {
 			Ok(Event::GeneralRef(e)) => {
 				if skip_depth == 0 {
 					if let Ok(name) = std::str::from_utf8(&e) {
-						if let Some(resolved) = resolve_entity(name) {
+						if let Some(resolved) = resolve_xml_entity(name) {
 							push_text(&mut out, &resolved);
 						}
 					}
@@ -765,13 +686,7 @@ pub(crate) fn extract_searchable_text(bytes: &[u8]) -> String {
 		buf.clear();
 	}
 
-	normalize_whitespace(&out)
-}
-
-fn local_name(name: QName<'_>) -> String {
-	let raw = name.as_ref();
-	let local = raw.rsplit(|b| *b == b':').next().unwrap_or(raw);
-	String::from_utf8_lossy(local).to_ascii_lowercase()
+	normalize_whitespace(&out, true)
 }
 
 fn is_skip_tag(tag: &str) -> bool {
@@ -807,47 +722,6 @@ fn push_text(out: &mut String, text: &str) {
 		return;
 	}
 	out.push_str(text);
-}
-
-fn resolve_entity(name: &str) -> Option<String> {
-	match name {
-		"amp" => Some("&".to_string()),
-		"lt" => Some("<".to_string()),
-		"gt" => Some(">".to_string()),
-		"quot" => Some("\"".to_string()),
-		"apos" => Some("'".to_string()),
-		"nbsp" => Some(" ".to_string()),
-		_ => {
-			if let Some(num) = name.strip_prefix('#') {
-				let code = if let Some(hex) = num.strip_prefix(['x', 'X']) {
-					u32::from_str_radix(hex, 16).ok()?
-				} else {
-					num.parse().ok()?
-				};
-				return char::from_u32(code).map(|c| c.to_string());
-			}
-			// Attempt named entity via unescape wrapper form.
-			let wrapped = format!("&{name};");
-			unescape(&wrapped).ok().map(|c| c.into_owned())
-		},
-	}
-}
-
-fn normalize_whitespace(input: &str) -> String {
-	let mut out = String::with_capacity(input.len());
-	let mut last_was_space = true;
-	for ch in input.chars() {
-		if ch.is_whitespace() || ch == '\u{00A0}' {
-			if !last_was_space {
-				out.push(' ');
-				last_was_space = true;
-			}
-		} else {
-			out.push(ch);
-			last_was_space = false;
-		}
-	}
-	out.trim().to_string()
 }
 
 /// Find non-overlapping literal matches of `needle` (already lowercased) in `haystack`.

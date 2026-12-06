@@ -14,8 +14,11 @@ use quick_xml::Reader;
 use quick_xml::events::Event;
 
 use crate::{
-	fs_utils::is_fb2_path,
-	media::processor::fb2::{Fb2Publication, Fb2TocEntry, load_fb2_publication},
+	fs_utils::PathUtils,
+	media::processor::fb2::{
+		FB2_STYLESHEET_PATH, FB2_UNCOMPRESSED_PAGE_BYTES, Fb2Publication, Fb2TocEntry,
+		load_fb2_publication,
+	},
 };
 
 use super::error::ReadiumError;
@@ -57,7 +60,7 @@ impl ReadiumManifestGenerator {
 
 	pub fn generate_manifest(&self) -> Result<RWPManifest, ReadiumError> {
 		let source_path = Path::new(&self.epub_path);
-		if is_fb2_path(source_path) {
+		if source_path.is_fb2_path() {
 			return self.generate_fb2_manifest(source_path);
 		}
 
@@ -128,7 +131,7 @@ impl ReadiumManifestGenerator {
 	/// Generate a positions list for the EPUB or FB2 publication.
 	pub fn generate_positions(&self) -> Result<RWPMPositions, ReadiumError> {
 		let source_path = Path::new(&self.epub_path);
-		if is_fb2_path(source_path) {
+		if source_path.is_fb2_path() {
 			return self.generate_fb2_positions(source_path);
 		}
 
@@ -136,6 +139,13 @@ impl ReadiumManifestGenerator {
 			.map_err(|e| ReadiumError::EpubOpen(e.to_string()))?;
 
 		let spine_items = self.generate_spine_metadata(&mut epub)?;
+		self.build_positions_from_spine(spine_items)
+	}
+
+	fn build_positions_from_spine(
+		&self,
+		spine_items: Vec<SpineItemMetadata>,
+	) -> Result<RWPMPositions, ReadiumError> {
 		let total_positions: usize = spine_items.iter().map(|r| r.position_count).sum();
 		if total_positions == 0 {
 			return Ok(RWPMPositions::default());
@@ -412,7 +422,7 @@ impl ReadiumManifestGenerator {
 		&self,
 	) -> Result<Vec<SpinePositionMeta>, ReadiumError> {
 		let source_path = Path::new(&self.epub_path);
-		if is_fb2_path(source_path) {
+		if source_path.is_fb2_path() {
 			let pub_doc = load_fb2_publication(source_path)
 				.map_err(|e| ReadiumError::EpubRead(e.to_string()))?;
 			return Ok(enumerate_fb2_spine_for_positions(&pub_doc));
@@ -483,17 +493,15 @@ impl ReadiumManifestGenerator {
 			})
 			.collect::<Result<Vec<_>, _>>()?;
 
-		let resources = pub_doc
+		let mut resources = pub_doc
 			.resources
-			.values()
-			.map(|res| {
+			.iter()
+			.map(|(package_path, res)| {
 				let mut builder = RWPMLinkBuilder::default();
 				builder
-					.href(self.resource_url(&res.package_path))
-					.media_type(res.mime.clone());
-				if pub_doc.cover_resource_path.as_deref()
-					== Some(res.package_path.as_str())
-				{
+					.href(self.resource_url(package_path))
+					.media_type(res.content_type.mime_type());
+				if pub_doc.cover_resource_path.as_deref() == Some(package_path.as_str()) {
 					builder.rel(vec!["cover".to_string()]);
 				}
 				builder
@@ -501,6 +509,14 @@ impl ReadiumManifestGenerator {
 					.map_err(|e| ReadiumError::EpubRead(e.to_string()))
 			})
 			.collect::<Result<Vec<_>, _>>()?;
+
+		resources.push(
+			RWPMLinkBuilder::default()
+				.href(self.resource_url(FB2_STYLESHEET_PATH))
+				.media_type("text/css")
+				.build()
+				.map_err(|e| ReadiumError::EpubRead(e.to_string()))?,
+		);
 
 		let toc = pub_doc
 			.toc
@@ -542,7 +558,7 @@ impl ReadiumManifestGenerator {
 			.iter()
 			.map(|ch| {
 				let position_count =
-					((ch.xhtml.len() as f64 / PAGE_LENGTH as f64).ceil() as usize).max(1);
+					ch.xhtml.len().div_ceil(FB2_UNCOMPRESSED_PAGE_BYTES).max(1);
 				SpineItemMetadata {
 					package_path: ch.package_path.clone(),
 					media_type: "application/xhtml+xml".to_string(),
@@ -552,49 +568,7 @@ impl ReadiumManifestGenerator {
 			})
 			.collect();
 
-		let total_positions: usize = spine_items.iter().map(|r| r.position_count).sum();
-		if total_positions == 0 {
-			return Ok(RWPMPositions::default());
-		}
-
-		let mut positions = Vec::with_capacity(total_positions);
-		let mut book_position: usize = 1;
-		for meta in spine_items {
-			let href = self.resource_url(&meta.package_path);
-			for i in 0..meta.position_count {
-				let progression = i as f64 / meta.position_count as f64;
-				let total_progression =
-					(book_position - 1) as f64 / total_positions as f64;
-				let locations = RWPMPositionLocationsBuilder::default()
-					.position(book_position as u32)
-					.progression(progression)
-					.total_progression(total_progression)
-					.build()
-					.map_err(|e| ReadiumError::Builder(e.to_string()))?;
-				let mut builder = RWPMPositionBuilder::default();
-				builder
-					.href(href.clone())
-					.media_type(meta.media_type.clone())
-					.locations(locations);
-				if i == 0 {
-					if let Some(ref title) = meta.title {
-						builder.title(title.clone());
-					}
-				}
-				positions.push(
-					builder
-						.build()
-						.map_err(|e| ReadiumError::Builder(e.to_string()))?,
-				);
-				book_position += 1;
-			}
-		}
-
-		RWPMPositionsBuilder::default()
-			.total(positions.len() as u32)
-			.positions(positions)
-			.build()
-			.map_err(|e| ReadiumError::Builder(e.to_string()))
+		self.build_positions_from_spine(spine_items)
 	}
 }
 

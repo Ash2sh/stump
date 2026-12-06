@@ -13,13 +13,14 @@ use models::{
 };
 use sea_orm::{IntoActiveModel, Set, prelude::*, sea_query::Query};
 use stump_core::{
-	fs_utils::ContentType,
+	fs_utils::{ContentType, PathUtils},
 	image::{
 		PlaceholderGenerationJobConfig, PlaceholderGenerationJobScope,
 		bump_media_thumbnail_fallbacks, bump_series_thumbnail_fallbacks, place_thumbnail,
 		remove_thumbnails,
 	},
 	job::StumpJob,
+	media::processor::fb2::MAX_FB2_BYTES,
 };
 use tokio::fs;
 use zip::{ZipArchive, read::ZipFile};
@@ -867,12 +868,29 @@ fn validate_zip_file(zip_file: &mut ZipFile) -> Result<()> {
 		return Err("Series zip contained a malformed path".into());
 	};
 
-	if stump_core::fs_utils::is_fb2_zip_path(&enclosed_path) {
-		let mut magic_bytes = [0u8; 5];
+	if enclosed_path.is_fb2_zip_path() {
+		if zip_file.size() > MAX_FB2_BYTES as u64 {
+			return Err(format!(
+				"Zip contents {enclosed_path:?} exceeds maximum FB2 size of {MAX_FB2_BYTES} bytes"
+			)
+			.into());
+		}
+
+		let cap = (zip_file.size() as usize).min(4 * 1024 * 1024);
+		let mut buf = Vec::with_capacity(cap);
 		zip_file
-			.read_exact(&mut magic_bytes)
-			.map_err(|_| "Failed to read first five bytes of zip file.".to_string())?;
-		let inferred_type = infer::get(&magic_bytes)
+			.by_ref()
+			.take((MAX_FB2_BYTES + 1) as u64)
+			.read_to_end(&mut buf)
+			.map_err(|_| "Failed to read fb2.zip entry from zip file.".to_string())?;
+		if buf.len() > MAX_FB2_BYTES {
+			return Err(format!(
+				"Zip contents {enclosed_path:?} exceeds maximum FB2 size of {MAX_FB2_BYTES} bytes"
+			)
+			.into());
+		}
+
+		let inferred_type = infer::get(&buf)
 			.ok_or(format!(
 				"Unable to infer type for zip contents {enclosed_path:?}"
 			))?
@@ -883,6 +901,13 @@ fn validate_zip_file(zip_file: &mut ZipFile) -> Result<()> {
 			)
 			.into());
 		}
+
+		stump_core::media::processor::fb2::validate_fb2_zip_reader(std::io::Cursor::new(
+			&buf,
+		))
+		.map_err(|e| {
+			format!("Zip contents {enclosed_path:?} is not valid FB2.ZIP: {e}")
+		})?;
 		return Ok(());
 	}
 
@@ -962,7 +987,7 @@ fn validate_book_reader<R: Read + Seek>(file_name: &str, file: &mut R) -> Result
 		"application/pdf",
 	];
 
-	if stump_core::fs_utils::is_fb2_zip_path(Path::new(file_name)) {
+	if Path::new(file_name).is_fb2_zip_path() {
 		let magic_bytes = read_prefix_and_rewind(file, 5)?;
 
 		let inferred_type = infer::get(&magic_bytes)
@@ -1326,6 +1351,31 @@ mod tests {
 	fn test_validate_zip_file_allows_fb2_and_rejects_spoof() {
 		use std::io::Write;
 
+		let good_nested_fb2_zip = {
+			let mut cursor = std::io::Cursor::new(Vec::new());
+			{
+				let mut z = zip::ZipWriter::new(&mut cursor);
+				z.start_file("inner.fb2", zip::write::FileOptions::<()>::default())
+					.unwrap();
+				z.write_all(b"<?xml version=\"1.0\"?><FictionBook><body/></FictionBook>")
+					.unwrap();
+				z.finish().unwrap();
+			}
+			cursor.into_inner()
+		};
+
+		let spoof_nested_fb2_zip = {
+			let mut cursor = std::io::Cursor::new(Vec::new());
+			{
+				let mut z = zip::ZipWriter::new(&mut cursor);
+				z.start_file("payload.txt", zip::write::FileOptions::<()>::default())
+					.unwrap();
+				z.write_all(b"not an fb2").unwrap();
+				z.finish().unwrap();
+			}
+			cursor.into_inner()
+		};
+
 		let temp_series = tempfile::NamedTempFile::new().unwrap();
 		{
 			let mut z = zip::ZipWriter::new(temp_series.reopen().unwrap());
@@ -1336,6 +1386,18 @@ mod tests {
 			z.start_file("bad.fb2", zip::write::FileOptions::<()>::default())
 				.unwrap();
 			z.write_all(b"<html><body>nope</body></html>").unwrap();
+			z.start_file(
+				"good_nested.fb2.zip",
+				zip::write::FileOptions::<()>::default(),
+			)
+			.unwrap();
+			z.write_all(&good_nested_fb2_zip).unwrap();
+			z.start_file(
+				"evil_nested.fb2.zip",
+				zip::write::FileOptions::<()>::default(),
+			)
+			.unwrap();
+			z.write_all(&spoof_nested_fb2_zip).unwrap();
 			z.finish().unwrap();
 		}
 
@@ -1347,6 +1409,14 @@ mod tests {
 		{
 			let mut bad = archive.by_name("bad.fb2").unwrap();
 			assert!(validate_zip_file(&mut bad).is_err());
+		}
+		{
+			let mut good_zip = archive.by_name("good_nested.fb2.zip").unwrap();
+			assert!(validate_zip_file(&mut good_zip).is_ok());
+		}
+		{
+			let mut evil_zip = archive.by_name("evil_nested.fb2.zip").unwrap();
+			assert!(validate_zip_file(&mut evil_zip).is_err());
 		}
 	}
 }

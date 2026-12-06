@@ -16,6 +16,7 @@ use models::{
 use sea_orm::prelude::*;
 use serde::Deserialize;
 use stump_core::{
+	fs_utils::PathUtils,
 	media::processor::epub::get_resource_by_path,
 	readium::{
 		ReadiumManifestGenerator,
@@ -114,7 +115,9 @@ async fn get_epub_manifest(
 
 	let base_url = epub_service_base_url(&host_details, &id);
 	let generator = ReadiumManifestGenerator::new(&ebook.path, base_url);
-	let manifest = generator.generate_manifest()?;
+	let manifest = spawn_blocking(move || generator.generate_manifest())
+		.await
+		.map_err(|e| APIError::InternalServerError(e.to_string()))??;
 
 	Ok(WebPubManifestResponse(manifest))
 }
@@ -211,7 +214,7 @@ async fn get_epub_resource(
 	let path = path.split_once('#').map(|(p, _)| p).unwrap_or(path);
 	let path_buf = PathBuf::from(path);
 
-	if stump_core::fs_utils::is_fb2_path(std::path::Path::new(&ebook.path)) {
+	if std::path::Path::new(&ebook.path).is_fb2_path() {
 		let ebook_path = PathBuf::from(&ebook.path);
 		let resource = spawn_blocking(move || {
 			stump_core::media::processor::fb2::get_resource_by_path(

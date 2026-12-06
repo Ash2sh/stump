@@ -2,6 +2,7 @@
 
 pub mod encryption;
 pub mod serde;
+pub(crate) mod xml;
 
 pub fn chain_optional_iter<T>(
 	required: impl IntoIterator<Item = T>,

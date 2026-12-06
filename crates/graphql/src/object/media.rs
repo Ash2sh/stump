@@ -72,10 +72,9 @@ impl Media {
 impl Media {
 	/// If the media is an epub or fb2 ebook, this will return the parsed ebook data from the file
 	async fn ebook(&self) -> Result<Option<Epub>> {
-		if !matches!(
-			self.model.extension.to_lowercase().as_str(),
-			"epub" | "fb2" | "fb2.zip"
-		) {
+		if !stump_core::fs_utils::ContentType::from_extension(&self.model.extension)
+			.is_ebook()
+		{
 			return Ok(None);
 		}
 
@@ -84,7 +83,10 @@ impl Media {
 			path: self.model.path.clone(),
 		};
 
-		Epub::try_from(model).map(Some)
+		let epub = tokio::task::spawn_blocking(move || Epub::try_from(model))
+			.await
+			.map_err(|e| async_graphql::Error::new(e.to_string()))??;
+		Ok(Some(epub))
 	}
 
 	/// Whether the media is marked as a favorite by the current user

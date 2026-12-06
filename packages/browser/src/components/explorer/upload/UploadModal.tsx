@@ -129,11 +129,12 @@ export default function UploadModal() {
 			'application/zip': uploadType === 'books' ? ['.zip', '.cbz', '.fb2.zip'] : ['.zip'],
 			...(uploadType === 'books'
 				? {
-						'application/x-zip-compressed': ['.zip', '.fb2.zip'],
+						'application/x-zip-compressed': ['.fb2.zip'],
 						'application/epub+zip': ['.epub'],
 						'application/x-fictionbook+xml': ['.fb2'],
 						'application/xml': ['.fb2'],
 						'text/xml': ['.fb2'],
+						'application/octet-stream': ['.fb2'],
 						'application/pdf': [],
 						'application/vnd.comicbook+zip': ['.cbz'],
 						'application/vnd.comicbook-rar': ['.cbr'],

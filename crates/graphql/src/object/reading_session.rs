@@ -11,7 +11,11 @@ use models::{
 	},
 	shared::ordering::OrderDirection,
 };
-use sea_orm::{QueryOrder, QuerySelect, prelude::*};
+use sea_orm::{
+	ExprTrait, QueryOrder, QuerySelect,
+	prelude::*,
+	sea_query::{Expr, Func},
+};
 use stump_core::readium::ReadiumManifestGenerator;
 use tokio::task::spawn_blocking;
 
@@ -145,7 +149,10 @@ impl ReadingSession {
 		let selection = media::Entity::find_by_id(self.model.media_id.clone())
 			.select_only()
 			.columns(MediaIdentSelect::columns())
-			.filter(media::Column::Extension.like("epub"))
+			.filter(
+				Expr::expr(Func::lower(Expr::col(media::Column::Extension)))
+					.is_in(["epub", "fb2", "fb2.zip"]),
+			)
 			.into_model::<MediaIdentSelect>()
 			.one(conn)
 			.await?;

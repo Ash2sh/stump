@@ -358,7 +358,7 @@ function Reader({ record, bookmarks, annotations }: ReaderProps) {
 		[],
 	)
 
-	if (extension?.match(EBOOK_EXTENSION)) {
+	if (extension?.toLowerCase() === 'epub') {
 		const initialLocator = book.readProgress?.locator || undefined
 
 		return (

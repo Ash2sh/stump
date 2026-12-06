@@ -6,6 +6,7 @@ use sea_orm::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Seek};
 use std::{collections::HashMap, path::PathBuf};
+use stump_core::fs_utils::PathUtils;
 
 use super::bookmark::Bookmark;
 use super::media::Media;
@@ -120,7 +121,7 @@ impl Epub {
 
 	pub fn try_from(ident: media::MediaIdentSelect) -> Result<Self> {
 		let path = std::path::Path::new(ident.path.as_str());
-		if stump_core::fs_utils::is_fb2_path(path) {
+		if path.is_fb2_path() {
 			return Self::try_from_fb2(ident);
 		}
 
@@ -152,7 +153,7 @@ impl Epub {
 			.collect();
 
 		let mut resources =
-			HashMap::with_capacity(pub_doc.chapters.len() + pub_doc.resources.len());
+			HashMap::with_capacity(pub_doc.chapters.len() + pub_doc.resources.len() + 1);
 		for ch in &pub_doc.chapters {
 			resources.insert(
 				ch.id.clone(),
@@ -162,9 +163,16 @@ impl Epub {
 		for (res_path, res) in &pub_doc.resources {
 			resources.insert(
 				res_path.clone(),
-				(res.package_path.clone(), res.mime.clone()),
+				(res_path.clone(), res.content_type.mime_type()),
 			);
 		}
+		resources.insert(
+			stump_core::media::processor::fb2::FB2_STYLESHEET_PATH.to_string(),
+			(
+				stump_core::media::processor::fb2::FB2_STYLESHEET_PATH.to_string(),
+				"text/css".to_string(),
+			),
+		);
 
 		let mut play_order = 0u32;
 		let toc = pub_doc

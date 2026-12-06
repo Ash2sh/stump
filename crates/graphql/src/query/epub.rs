@@ -22,7 +22,10 @@ impl EpubQuery {
 			.await?
 			.ok_or("Media not found")?;
 
-		Epub::try_from(model)
+		let epub = tokio::task::spawn_blocking(move || Epub::try_from(model))
+			.await
+			.map_err(|e| async_graphql::Error::new(e.to_string()))??;
+		Ok(epub)
 	}
 
 	/// Get all bookmarks for a single epub by its media ID

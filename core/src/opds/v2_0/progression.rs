@@ -48,7 +48,9 @@ impl OPDSProgression {
 		let percentage_completed = data.session.end_percentage.and_then(|d| d.to_f64());
 
 		let (title, progression, references) =
-			if data.book.extension.eq_ignore_ascii_case("epub") {
+			if crate::fs_utils::ContentType::from_extension(&data.book.extension)
+				.is_ebook()
+			{
 				OPDSProgressionFields::epub(
 					data.session.end_locator.as_ref(),
 					percentage_completed,
@@ -257,5 +259,70 @@ mod tests {
 
 		let input: OPDSProgression = serde_json::from_str(json).unwrap();
 		assert_eq!(input.page(), None);
+	}
+
+	#[test]
+	fn test_progression_new_uses_ebook_locator_for_fb2() {
+		use super::super::entity::OPDSProgressionBookRef;
+		use models::{
+			entity::reading_session,
+			shared::{enums::ReadingStatus, readium::ReadiumLocation},
+		};
+		use sea_orm::prelude::Decimal;
+
+		for ext in ["fb2", "fb2.zip"] {
+			let entity = OPDSProgressionEntity {
+				session: reading_session::Model {
+					id: 1,
+					session_date: chrono::NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(),
+					start_locator: None,
+					end_locator: Some(ReadiumLocator {
+						chapter_title: "Chapter 1".to_string(),
+						href: "/api/v2/epub/1/resource/chapters/ch-0001.xhtml"
+							.to_string(),
+						title: Some("Chapter 1".to_string()),
+						locations: Some(ReadiumLocation {
+							total_progression: Decimal::try_from(0.4).ok(),
+							fragments: Some(vec!["sec1".to_string()]),
+							..Default::default()
+						}),
+						text: None,
+						r#type: "application/xhtml+xml".to_string(),
+					}),
+					start_page: None,
+					end_page: Some(5),
+					start_percentage: None,
+					end_percentage: None,
+					koreader_progress: None,
+					elapsed_seconds: None,
+					readthrough_number: 1,
+					status: ReadingStatus::Reading,
+					device_ids: None,
+					media_id: "1".to_string(),
+					user_id: "u1".to_string(),
+					created_at: chrono::DateTime::parse_from_rfc3339(
+						"2026-01-01T00:00:00Z",
+					)
+					.unwrap(),
+					updated_at: None,
+				},
+				device: None,
+				book: OPDSProgressionBookRef {
+					id: "1".to_string(),
+					extension: ext.to_string(),
+					pages: 10,
+					analysis: None,
+				},
+			};
+
+			let progression = OPDSProgression::new(entity).unwrap();
+			assert_eq!(
+				progression.references,
+				Some(vec![
+					"/api/v2/epub/1/resource/chapters/ch-0001.xhtml#sec1".to_string()
+				])
+			);
+			assert_eq!(progression.page(), None);
+		}
 	}
 }

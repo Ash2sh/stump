@@ -51,6 +51,9 @@ impl TryFrom<ContentType> for OpdsLinkType {
 			ContentType::JPEG => Ok(OpdsLinkType::ImageJpeg),
 			ContentType::PNG => Ok(OpdsLinkType::ImagePng),
 			ContentType::GIF => Ok(OpdsLinkType::ImageGif),
+			ContentType::EPUB_ZIP => Ok(OpdsLinkType::Epub),
+			ContentType::FB2 => Ok(OpdsLinkType::Fb2),
+			ContentType::FB2_ZIP => Ok(OpdsLinkType::Fb2Zip),
 			_ => Err(format!("Unsupported content type: {content_type}")),
 		}
 	}

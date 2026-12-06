@@ -150,33 +150,29 @@ async fn get_processor(
 	path: &Path,
 	config: &StumpConfig,
 ) -> Result<Box<dyn MediaProcessor + Send>, MediaProcessorError> {
-	let mime = ContentType::from_path_async(path).await.mime_type();
+	let content_type = ContentType::from_path_async(path).await;
 	let FileParts { extension, .. } = path.file_parts();
+	let ext_lower = extension.to_ascii_lowercase();
 
 	tracing::debug!(
 		?path,
-		?mime,
+		?content_type,
 		?extension,
 		"Determining processor type for entry"
 	);
 
-	match (mime.as_str(), extension.to_lowercase().as_str()) {
-		("application/zip" | "application/vnd.comicbook+zip", ext)
+	match (content_type, ext_lower.as_str()) {
+		(ContentType::ZIP | ContentType::COMIC_ZIP, ext)
 			if ext != "epub" && ext != "fb2.zip" =>
 		{
 			Ok(Box::new(ZipProcessor))
 		},
-		("application/vnd.rar" | "application/vnd.comicbook-rar", _) => {
-			Ok(Box::new(RarProcessor))
+		(ContentType::RAR | ContentType::COMIC_RAR, _) => Ok(Box::new(RarProcessor)),
+		(ContentType::EPUB_ZIP, _) | (ContentType::ZIP, "epub") => {
+			Ok(Box::new(EpubProcessor))
 		},
-		("application/epub+zip", _) => Ok(Box::new(EpubProcessor)),
-		("application/zip", "epub") => Ok(Box::new(EpubProcessor)),
-		("application/x-fictionbook+xml" | "application/fb2+zip", _) => {
-			Ok(Box::new(Fb2Processor))
-		},
-		("application/zip", "fb2.zip") => Ok(Box::new(Fb2Processor)),
-		("application/xml", "fb2") => Ok(Box::new(Fb2Processor)),
-		("application/pdf", _) => Ok(Box::new(PdfProcessor::new(config.clone()))),
+		(ContentType::FB2 | ContentType::FB2_ZIP, _) => Ok(Box::new(Fb2Processor)),
+		(ContentType::PDF, _) => Ok(Box::new(PdfProcessor::new(config.clone()))),
 		_ => Err(MediaProcessorError::UnsupportedFile(
 			path.display().to_string(),
 		)),
