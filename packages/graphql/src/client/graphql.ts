@@ -972,6 +972,29 @@ export type FitWithinResizeInput = {
   width: Scalars['Int']['input'];
 };
 
+/** Declarative capability flags describing how Stump and its clients should handle a format. */
+export type FormatCapabilities = {
+  __typename?: 'FormatCapabilities';
+  /** Default reader engine used when opening the media. */
+  defaultReader: ReaderEngine;
+  /** Reading progress persistence model. */
+  progressModel: ProgressModel;
+  /** Whether this format participates in Kobo library sync. */
+  supportsKoboSync: Scalars['Boolean']['output'];
+  /** Whether a native document viewer mode is also available (e.g., browser native PDF). */
+  supportsNativeViewer: Scalars['Boolean']['output'];
+  /** Whether OPDS v1.2 Page Streaming Extension (PSE) links should be emitted. */
+  supportsOpdsPse: Scalars['Boolean']['output'];
+  /** Whether background page-dimension analysis applies to this format. */
+  supportsPageAnalysis: Scalars['Boolean']['output'];
+  /** Whether the format exposes Readium manifest/positions/resource endpoints. */
+  supportsReadium: Scalars['Boolean']['output'];
+  /** Whether bounded whole-book text search is supported. */
+  supportsSearch: Scalars['Boolean']['output'];
+  /** Thumbnail selection and generation rules. */
+  thumbnail: ThumbnailCapability;
+};
+
 /**
  * A node in the global reading timeline, which is more of a flat list of sessions with their
  * corresponding events instead of being grouped by readthroughs
@@ -1454,11 +1477,13 @@ export type MatchCandidate = {
 export type Media = {
   __typename?: 'Media';
   analysisData?: Maybe<MediaAnalysisData>;
+  /** Capability flags describing supported reader engines, progress, thumbnails, and features */
+  capabilities: FormatCapabilities;
   /** The timestamp of the creation of the media */
   createdAt: Scalars['DateTime']['output'];
   /** The timestamp of when the media was **soft** deleted. This will act like a trash bin. */
   deletedAt?: Maybe<Scalars['DateTime']['output']>;
-  /** If the media is an epub, this will return the parsed epub data from the file */
+  /** If the media supports Readium publications, return the parsed publication outline */
   ebook?: Maybe<Epub>;
   /** The extension of the media file, excluding the leading period */
   extension: Scalars['String']['output'];
@@ -3547,6 +3572,14 @@ export type PlaceholderGenerationOutput = {
   visitedEntities: Scalars['Int']['output'];
 };
 
+/** How reading progress is tracked and persisted for a media format. */
+export enum ProgressModel {
+  /** Continuous locator/progression coordinates (`MediaProgressInput::Epub`). */
+  Locator = 'LOCATOR',
+  /** Discrete 1-based page numbers (`MediaProgressInput::Paged`). */
+  Paged = 'PAGED'
+}
+
 export type ProviderCredentialVerification = {
   __typename?: 'ProviderCredentialVerification';
   error?: Maybe<Scalars['String']['output']>;
@@ -3693,6 +3726,8 @@ export type Query = {
   smartListViews: Array<SmartListView>;
   smartLists: Array<SmartList>;
   stumpConfig: StumpConfig;
+  /** Registered media formats and their capability metadata */
+  supportedFormats: Array<SupportedFormat>;
   /** Returns a list of all tags. */
   tags: Array<Tag>;
   topReaders: Array<User>;
@@ -3996,6 +4031,16 @@ export type QueryUserByIdArgs = {
 export type QueryUsersArgs = {
   pagination?: Pagination;
 };
+
+/** The reader engine family used to present a media format in client UIs. */
+export enum ReaderEngine {
+  /** Page-by-page rasterized image reader (CBZ, CBR, PDF image stream). */
+  ImagePaged = 'IMAGE_PAGED',
+  /** Native document viewer provided by the host platform/browser (e.g., native PDF). */
+  NativeDocument = 'NATIVE_DOCUMENT',
+  /** Reflowable document reader powered by Readium Web Publications (EPUB, etc.). */
+  Reflowable = 'REFLOWABLE'
+}
 
 export type ReadingDeviceModel = {
   __typename?: 'ReadingDeviceModel';
@@ -4942,6 +4987,23 @@ export enum SupportedFont {
   OpenDyslexic = 'OPEN_DYSLEXIC'
 }
 
+/** Public descriptor of a media format registered in Stump. */
+export type SupportedFormat = {
+  __typename?: 'SupportedFormat';
+  /** Capabilities exposed by this format. */
+  capabilities: FormatCapabilities;
+  /** Human-friendly display label. */
+  displayName: Scalars['String']['output'];
+  /** Recognized lowercase filename suffixes without leading dots. */
+  extensions: Array<Scalars['String']['output']>;
+  /** Stable machine identifier (e.g., `"epub"`, `"pdf"`, `"zip"`, `"rar"`). */
+  id: Scalars['String']['output'];
+  /** Canonical MIME type associated with the format. */
+  mimeType: Scalars['String']['output'];
+  /** Accepted MIME types inferred from file magic bytes during uploads. */
+  uploadAcceptMimes: Array<Scalars['String']['output']>;
+};
+
 /** Supported image formats for processing images throughout Stump */
 export enum SupportedImageFormat {
   Jpeg = 'JPEG',
@@ -4984,6 +5046,16 @@ export type TelegramConfigInput = {
   chatId: Scalars['String']['input'];
   token: Scalars['String']['input'];
 };
+
+/** How thumbnails may be selected or generated for a media format. */
+export enum ThumbnailCapability {
+  /** Any page index can be chosen or rendered as a thumbnail. */
+  AnyPage = 'ANY_PAGE',
+  /** Only the format's embedded cover (page 1) can be used for generated thumbnails. */
+  CoverOnly = 'COVER_ONLY',
+  /** Only user-uploaded custom thumbnails are supported. */
+  UploadOnly = 'UPLOAD_ONLY'
+}
 
 export type ThumbnailGenerationOutput = {
   __typename?: 'ThumbnailGenerationOutput';
@@ -6157,10 +6229,10 @@ export type TagSelectQueryQueryVariables = Exact<{ [key: string]: never; }>;
 
 export type TagSelectQueryQuery = { __typename?: 'Query', tags: Array<{ __typename?: 'Tag', id: number, name: string }> };
 
-export type BookCardFragment = { __typename?: 'Media', id: string, resolvedName: string, extension: string, pages: number, size: number, status: FileStatus, createdAt: any, thumbnail: { __typename?: 'ImageRef', url: string, height?: number | null, width?: number | null, metadata?: { __typename?: 'ImageMetadata', averageColor?: string | null, thumbhash?: string | null, colors: Array<{ __typename?: 'ImageColor', color: string, percentage: any }> } | null }, readProgress?: { __typename?: 'ResumeReadingCursor', percentageCompleted?: any | null, page?: number | null, updatedAt?: any | null, locator?: { __typename?: 'ReadiumLocator', href: string } | null } | null, readHistory: Array<{ __typename: 'ReadthroughRecord', completedAt: any }>, libraryConfig: { __typename?: 'LibraryConfig', skipBookOverview: boolean } } & { ' $fragmentName'?: 'BookCardFragment' };
+export type BookCardFragment = { __typename?: 'Media', id: string, resolvedName: string, extension: string, pages: number, size: number, status: FileStatus, createdAt: any, capabilities: { __typename?: 'FormatCapabilities', defaultReader: ReaderEngine, progressModel: ProgressModel }, thumbnail: { __typename?: 'ImageRef', url: string, height?: number | null, width?: number | null, metadata?: { __typename?: 'ImageMetadata', averageColor?: string | null, thumbhash?: string | null, colors: Array<{ __typename?: 'ImageColor', color: string, percentage: any }> } | null }, readProgress?: { __typename?: 'ResumeReadingCursor', percentageCompleted?: any | null, page?: number | null, updatedAt?: any | null, locator?: { __typename?: 'ReadiumLocator', href: string } | null } | null, readHistory: Array<{ __typename: 'ReadthroughRecord', completedAt: any }>, libraryConfig: { __typename?: 'LibraryConfig', skipBookOverview: boolean } } & { ' $fragmentName'?: 'BookCardFragment' };
 
 export type BookHeaderFragment = (
-  { __typename?: 'Media', id: string, resolvedName: string, pages: number, extension: string, series?: { __typename?: 'Series', id: string, resolvedName: string } | null, library: { __typename?: 'Library', id: string, name: string } }
+  { __typename?: 'Media', id: string, resolvedName: string, pages: number, extension: string, capabilities: { __typename?: 'FormatCapabilities', thumbnail: ThumbnailCapability, supportsPageAnalysis: boolean }, series?: { __typename?: 'Series', id: string, resolvedName: string } | null, library: { __typename?: 'Library', id: string, name: string } }
   & { ' $fragmentRefs'?: { 'BookReadingActionsFragment': BookReadingActionsFragment } }
 ) & { ' $fragmentName'?: 'BookHeaderFragment' };
 
@@ -6236,7 +6308,7 @@ export type BookOverviewSceneQuery = { __typename?: 'Query', mediaById?: (
     & { ' $fragmentRefs'?: { 'BookHeaderFragment': BookHeaderFragment;'BookOverviewDetailsFragment': BookOverviewDetailsFragment;'BookInfoSheetFragment': BookInfoSheetFragment;'BookReadingActionsFragment': BookReadingActionsFragment } }
   ) | null };
 
-export type BookReadingActionsFragment = { __typename?: 'Media', id: string, extension: string, readProgress?: { __typename?: 'ResumeReadingCursor', page?: number | null, locator?: { __typename?: 'ReadiumLocator', href: string } | null } | null, readHistory: Array<{ __typename: 'ReadthroughRecord' }> } & { ' $fragmentName'?: 'BookReadingActionsFragment' };
+export type BookReadingActionsFragment = { __typename?: 'Media', id: string, extension: string, capabilities: { __typename?: 'FormatCapabilities', defaultReader: ReaderEngine, supportsNativeViewer: boolean, progressModel: ProgressModel }, readProgress?: { __typename?: 'ResumeReadingCursor', page?: number | null, locator?: { __typename?: 'ReadiumLocator', href: string } | null } | null, readHistory: Array<{ __typename: 'ReadthroughRecord' }> } & { ' $fragmentName'?: 'BookReadingActionsFragment' };
 
 export type BookReadingActionsCompleteMutationVariables = Exact<{
   id: Scalars['ID']['input'];
@@ -6530,7 +6602,7 @@ export type ReadiumWebReaderQueryVariables = Exact<{
 }>;
 
 
-export type ReadiumWebReaderQuery = { __typename?: 'Query', epubById: { __typename?: 'Epub', mediaId: string, toc: Array<string>, bookmarks: Array<{ __typename?: 'Bookmark', id: string, userId: string, mediaId: string, previewContent?: string | null, createdAt: any, locator?: { __typename?: 'ReadiumLocator', chapterTitle: string, href: string, title?: string | null, type: string, locations?: { __typename?: 'ReadiumLocation', fragments?: Array<string> | null, progression?: any | null, position?: number | null, totalProgression?: any | null, cssSelector?: string | null } | null, text?: { __typename?: 'ReadiumText', after?: string | null, before?: string | null, highlight?: string | null } | null } | null }>, annotations: Array<{ __typename?: 'MediaAnnotationModel', id: string, mediaId: string, userId: string, annotationText?: string | null, createdAt: any, updatedAt: any, locator: { __typename?: 'ReadiumLocator', chapterTitle: string, href: string, title?: string | null, type: string, locations?: { __typename?: 'ReadiumLocation', fragments?: Array<string> | null, progression?: any | null, position?: number | null, totalProgression?: any | null, cssSelector?: string | null } | null, text?: { __typename?: 'ReadiumText', after?: string | null, before?: string | null, highlight?: string | null } | null } }>, media: { __typename?: 'Media', id: string, resolvedName: string, pages: number, extension: string, readProgress?: { __typename?: 'ResumeReadingCursor', percentageCompleted?: any | null, page?: number | null, elapsedSeconds: number, locator?: { __typename?: 'ReadiumLocator', chapterTitle: string, href: string, title?: string | null, type: string, locations?: { __typename?: 'ReadiumLocation', fragments?: Array<string> | null, progression?: any | null, position?: number | null, totalProgression?: any | null, cssSelector?: string | null } | null, text?: { __typename?: 'ReadiumText', after?: string | null, before?: string | null, highlight?: string | null } | null } | null } | null, libraryConfig: { __typename?: 'LibraryConfig', defaultReadingImageScaleFit: ReadingImageScaleFit, defaultReadingMode: ReadingMode, defaultReadingDir: ReadingDirection }, nextInSeries: { __typename?: 'PaginatedMediaResponse', nodes: Array<{ __typename?: 'Media', id: string, name: string, thumbnail: { __typename?: 'ImageRef', url: string } }> } } } };
+export type ReadiumWebReaderQuery = { __typename?: 'Query', epubById: { __typename?: 'Epub', mediaId: string, toc: Array<string>, bookmarks: Array<{ __typename?: 'Bookmark', id: string, userId: string, mediaId: string, previewContent?: string | null, createdAt: any, locator?: { __typename?: 'ReadiumLocator', chapterTitle: string, href: string, title?: string | null, type: string, locations?: { __typename?: 'ReadiumLocation', fragments?: Array<string> | null, progression?: any | null, position?: number | null, totalProgression?: any | null, cssSelector?: string | null } | null, text?: { __typename?: 'ReadiumText', after?: string | null, before?: string | null, highlight?: string | null } | null } | null }>, annotations: Array<{ __typename?: 'MediaAnnotationModel', id: string, mediaId: string, userId: string, annotationText?: string | null, createdAt: any, updatedAt: any, locator: { __typename?: 'ReadiumLocator', chapterTitle: string, href: string, title?: string | null, type: string, locations?: { __typename?: 'ReadiumLocation', fragments?: Array<string> | null, progression?: any | null, position?: number | null, totalProgression?: any | null, cssSelector?: string | null } | null, text?: { __typename?: 'ReadiumText', after?: string | null, before?: string | null, highlight?: string | null } | null } }>, media: { __typename?: 'Media', id: string, resolvedName: string, pages: number, extension: string, capabilities: { __typename?: 'FormatCapabilities', defaultReader: ReaderEngine, supportsNativeViewer: boolean, progressModel: ProgressModel, thumbnail: ThumbnailCapability, supportsPageAnalysis: boolean, supportsReadium: boolean, supportsSearch: boolean, supportsOpdsPse: boolean, supportsKoboSync: boolean }, readProgress?: { __typename?: 'ResumeReadingCursor', percentageCompleted?: any | null, page?: number | null, elapsedSeconds: number, locator?: { __typename?: 'ReadiumLocator', chapterTitle: string, href: string, title?: string | null, type: string, locations?: { __typename?: 'ReadiumLocation', fragments?: Array<string> | null, progression?: any | null, position?: number | null, totalProgression?: any | null, cssSelector?: string | null } | null, text?: { __typename?: 'ReadiumText', after?: string | null, before?: string | null, highlight?: string | null } | null } | null } | null, libraryConfig: { __typename?: 'LibraryConfig', defaultReadingImageScaleFit: ReadingImageScaleFit, defaultReadingMode: ReadingMode, defaultReadingDir: ReadingDirection }, nextInSeries: { __typename?: 'PaginatedMediaResponse', nodes: Array<{ __typename?: 'Media', id: string, name: string, thumbnail: { __typename?: 'ImageRef', url: string } }> } } } };
 
 export type UpdateReadiumEpubProgressMutationVariables = Exact<{
   id: Scalars['ID']['input'];
@@ -6539,6 +6611,14 @@ export type UpdateReadiumEpubProgressMutationVariables = Exact<{
 
 
 export type UpdateReadiumEpubProgressMutation = { __typename?: 'Mutation', updateMediaProgress: { __typename: 'ReadingSession' } };
+
+export type UpdateReadProgressMutationVariables = Exact<{
+  id: Scalars['ID']['input'];
+  input: MediaProgressInput;
+}>;
+
+
+export type UpdateReadProgressMutation = { __typename?: 'Mutation', updateMediaProgress: { __typename: 'ReadingSession' } };
 
 export type ReadingStatsDailyActivityFragment = { __typename?: 'ReadingStats', range: { __typename?: 'ResolvedDateRange', start?: any | null, end: any }, dailyActivity: Array<{ __typename?: 'DailyActivity', date: any, totalSeconds: number, sessionCount: number }> } & { ' $fragmentName'?: 'ReadingStatsDailyActivityFragment' };
 
@@ -6701,15 +6781,7 @@ export type BookReaderSceneQueryVariables = Exact<{
 }>;
 
 
-export type BookReaderSceneQuery = { __typename?: 'Query', mediaById?: { __typename?: 'Media', id: string, resolvedName: string, pages: number, extension: string, readProgress?: { __typename?: 'ResumeReadingCursor', percentageCompleted?: any | null, page?: number | null, elapsedSeconds: number } | null, libraryConfig: { __typename?: 'LibraryConfig', defaultReadingImageScaleFit: ReadingImageScaleFit, defaultReadingMode: ReadingMode, defaultReadingDir: ReadingDirection }, analysisData?: { __typename?: 'MediaAnalysisData', dimensions: Array<{ __typename?: 'PageDimension', height: number, width: number }> } | null, nextInSeries: { __typename?: 'PaginatedMediaResponse', nodes: Array<{ __typename?: 'Media', id: string, name: string, thumbnail: { __typename?: 'ImageRef', url: string } }> } } | null };
-
-export type UpdateReadProgressMutationVariables = Exact<{
-  id: Scalars['ID']['input'];
-  input: MediaProgressInput;
-}>;
-
-
-export type UpdateReadProgressMutation = { __typename?: 'Mutation', updateMediaProgress: { __typename: 'ReadingSession' } };
+export type BookReaderSceneQuery = { __typename?: 'Query', mediaById?: { __typename?: 'Media', id: string, resolvedName: string, pages: number, extension: string, capabilities: { __typename?: 'FormatCapabilities', defaultReader: ReaderEngine, supportsNativeViewer: boolean, progressModel: ProgressModel, thumbnail: ThumbnailCapability, supportsPageAnalysis: boolean, supportsReadium: boolean, supportsSearch: boolean, supportsOpdsPse: boolean, supportsKoboSync: boolean }, readProgress?: { __typename?: 'ResumeReadingCursor', percentageCompleted?: any | null, page?: number | null, elapsedSeconds: number } | null, libraryConfig: { __typename?: 'LibraryConfig', defaultReadingImageScaleFit: ReadingImageScaleFit, defaultReadingMode: ReadingMode, defaultReadingDir: ReadingDirection }, analysisData?: { __typename?: 'MediaAnalysisData', dimensions: Array<{ __typename?: 'PageDimension', height: number, width: number }> } | null, nextInSeries: { __typename?: 'PaginatedMediaResponse', nodes: Array<{ __typename?: 'Media', id: string, name: string, thumbnail: { __typename?: 'ImageRef', url: string } }> } } | null };
 
 export type BookMetadataSearchProvidersQueryVariables = Exact<{ [key: string]: never; }>;
 
@@ -6846,7 +6918,7 @@ export type CreateSmartListSceneMutationVariables = Exact<{
 
 export type CreateSmartListSceneMutation = { __typename?: 'Mutation', createSmartList: { __typename?: 'SmartList', id: string, name: string } };
 
-export type ContinueReadingBookFragment = { __typename?: 'Media', id: string, resolvedName: string, pages: number, extension: string, thumbnail: { __typename?: 'ImageRef', url: string, metadata?: { __typename?: 'ImageMetadata', averageColor?: string | null, thumbhash?: string | null, colors: Array<{ __typename?: 'ImageColor', color: string, percentage: any }> } | null }, readProgress?: { __typename?: 'ResumeReadingCursor', percentageCompleted?: any | null, page?: number | null, updatedAt?: any | null, locator?: { __typename?: 'ReadiumLocator', href: string } | null } | null } & { ' $fragmentName'?: 'ContinueReadingBookFragment' };
+export type ContinueReadingBookFragment = { __typename?: 'Media', id: string, resolvedName: string, pages: number, extension: string, capabilities: { __typename?: 'FormatCapabilities', progressModel: ProgressModel }, thumbnail: { __typename?: 'ImageRef', url: string, metadata?: { __typename?: 'ImageMetadata', averageColor?: string | null, thumbhash?: string | null, colors: Array<{ __typename?: 'ImageColor', color: string, percentage: any }> } | null }, readProgress?: { __typename?: 'ResumeReadingCursor', percentageCompleted?: any | null, page?: number | null, updatedAt?: any | null, locator?: { __typename?: 'ReadiumLocator', href: string } | null } | null } & { ' $fragmentName'?: 'ContinueReadingBookFragment' };
 
 export type ContinueReadingMediaQueryVariables = Exact<{
   pagination: Pagination;
@@ -7687,6 +7759,11 @@ export type UploadConfigQueryVariables = Exact<{ [key: string]: never; }>;
 
 
 export type UploadConfigQuery = { __typename?: 'Query', uploadConfig: { __typename?: 'UploadConfig', enabled: boolean, maxFileUploadSize: number } };
+
+export type SupportedFormatsQueryVariables = Exact<{ [key: string]: never; }>;
+
+
+export type SupportedFormatsQuery = { __typename?: 'Query', supportedFormats: Array<{ __typename?: 'SupportedFormat', id: string, displayName: string, extensions: Array<string>, mimeType: string, uploadAcceptMimes: Array<string>, capabilities: { __typename?: 'FormatCapabilities', defaultReader: ReaderEngine, supportsNativeViewer: boolean, progressModel: ProgressModel, thumbnail: ThumbnailCapability, supportsPageAnalysis: boolean, supportsReadium: boolean, supportsSearch: boolean, supportsOpdsPse: boolean, supportsKoboSync: boolean } }> };
 
 export class TypedDocumentString<TResult, TVariables>
   extends String
@@ -8651,6 +8728,10 @@ export const BookCardFragmentDoc = new TypedDocumentString(`
   id
   resolvedName
   extension
+  capabilities {
+    defaultReader
+    progressModel
+  }
   pages
   size
   status
@@ -8689,6 +8770,11 @@ export const BookReadingActionsFragmentDoc = new TypedDocumentString(`
     fragment BookReadingActions on Media {
   id
   extension
+  capabilities {
+    defaultReader
+    supportsNativeViewer
+    progressModel
+  }
   readProgress {
     page
     locator {
@@ -8706,6 +8792,10 @@ export const BookHeaderFragmentDoc = new TypedDocumentString(`
   resolvedName
   pages
   extension
+  capabilities {
+    thumbnail
+    supportsPageAnalysis
+  }
   series {
     id
     resolvedName
@@ -8719,6 +8809,11 @@ export const BookHeaderFragmentDoc = new TypedDocumentString(`
     fragment BookReadingActions on Media {
   id
   extension
+  capabilities {
+    defaultReader
+    supportsNativeViewer
+    progressModel
+  }
   readProgress {
     page
     locator {
@@ -9146,6 +9241,9 @@ export const ContinueReadingBookFragmentDoc = new TypedDocumentString(`
   resolvedName
   pages
   extension
+  capabilities {
+    progressModel
+  }
   thumbnail {
     url
     metadata {
@@ -12079,6 +12177,10 @@ export const BookSearchOverlayDocument = new TypedDocumentString(`
   id
   resolvedName
   extension
+  capabilities {
+    defaultReader
+    progressModel
+  }
   pages
   size
   status
@@ -12182,6 +12284,10 @@ export const BookOverviewSceneDocument = new TypedDocumentString(`
   resolvedName
   pages
   extension
+  capabilities {
+    thumbnail
+    supportsPageAnalysis
+  }
   series {
     id
     resolvedName
@@ -12289,6 +12395,11 @@ fragment BookStatRow on Media {
 fragment BookReadingActions on Media {
   id
   extension
+  capabilities {
+    defaultReader
+    supportsNativeViewer
+    progressModel
+  }
   readProgress {
     page
     locator {
@@ -13187,6 +13298,17 @@ export const ReadiumWebReaderDocument = new TypedDocumentString(`
       resolvedName
       pages
       extension
+      capabilities {
+        defaultReader
+        supportsNativeViewer
+        progressModel
+        thumbnail
+        supportsPageAnalysis
+        supportsReadium
+        supportsSearch
+        supportsOpdsPse
+        supportsKoboSync
+      }
       readProgress {
         percentageCompleted
         page
@@ -13235,6 +13357,13 @@ export const UpdateReadiumEpubProgressDocument = new TypedDocumentString(`
   }
 }
     `) as unknown as TypedDocumentString<UpdateReadiumEpubProgressMutation, UpdateReadiumEpubProgressMutationVariables>;
+export const UpdateReadProgressDocument = new TypedDocumentString(`
+    mutation UpdateReadProgress($id: ID!, $input: MediaProgressInput!) {
+  updateMediaProgress(id: $id, input: $input) {
+    __typename
+  }
+}
+    `) as unknown as TypedDocumentString<UpdateReadProgressMutation, UpdateReadProgressMutationVariables>;
 export const ReadingStatsRangedDocument = new TypedDocumentString(`
     query ReadingStatsRanged($range: DateRangeInput) {
   myReadingStats(range: $range) {
@@ -13453,6 +13582,10 @@ export const SeriesBooksSceneDocument = new TypedDocumentString(`
   id
   resolvedName
   extension
+  capabilities {
+    defaultReader
+    progressModel
+  }
   pages
   size
   status
@@ -13602,6 +13735,10 @@ export const BooksAfterCurrentQueryDocument = new TypedDocumentString(`
   id
   resolvedName
   extension
+  capabilities {
+    defaultReader
+    progressModel
+  }
   pages
   size
   status
@@ -13647,6 +13784,17 @@ export const BookReaderSceneDocument = new TypedDocumentString(`
     resolvedName
     pages
     extension
+    capabilities {
+      defaultReader
+      supportsNativeViewer
+      progressModel
+      thumbnail
+      supportsPageAnalysis
+      supportsReadium
+      supportsSearch
+      supportsOpdsPse
+      supportsKoboSync
+    }
     readProgress {
       percentageCompleted
       page
@@ -13675,13 +13823,6 @@ export const BookReaderSceneDocument = new TypedDocumentString(`
   }
 }
     `) as unknown as TypedDocumentString<BookReaderSceneQuery, BookReaderSceneQueryVariables>;
-export const UpdateReadProgressDocument = new TypedDocumentString(`
-    mutation UpdateReadProgress($id: ID!, $input: MediaProgressInput!) {
-  updateMediaProgress(id: $id, input: $input) {
-    __typename
-  }
-}
-    `) as unknown as TypedDocumentString<UpdateReadProgressMutation, UpdateReadProgressMutationVariables>;
 export const BookMetadataSearchProvidersDocument = new TypedDocumentString(`
     query BookMetadataSearchProviders {
   metadataProviderConfigs {
@@ -13825,6 +13966,10 @@ export const BookSettingsSceneDocument = new TypedDocumentString(`
   resolvedName
   pages
   extension
+  capabilities {
+    thumbnail
+    supportsPageAnalysis
+  }
   series {
     id
     resolvedName
@@ -13876,6 +14021,11 @@ fragment MediaMetadataEditor on MediaMetadata {
 fragment BookReadingActions on Media {
   id
   extension
+  capabilities {
+    defaultReader
+    supportsNativeViewer
+    progressModel
+  }
   readProgress {
     page
     locator {
@@ -14050,6 +14200,10 @@ export const BookSearchSceneDocument = new TypedDocumentString(`
   id
   resolvedName
   extension
+  capabilities {
+    defaultReader
+    progressModel
+  }
   pages
   size
   status
@@ -14167,6 +14321,9 @@ export const ContinueReadingMediaDocument = new TypedDocumentString(`
   resolvedName
   pages
   extension
+  capabilities {
+    progressModel
+  }
   thumbnail {
     url
     metadata {
@@ -14507,6 +14664,10 @@ export const LibraryBooksSceneDocument = new TypedDocumentString(`
   id
   resolvedName
   extension
+  capabilities {
+    defaultReader
+    progressModel
+  }
   pages
   size
   status
@@ -15681,6 +15842,10 @@ export const SmartListItemsDocument = new TypedDocumentString(`
   id
   resolvedName
   extension
+  capabilities {
+    defaultReader
+    progressModel
+  }
   pages
   size
   status
@@ -15890,3 +16055,25 @@ export const UploadConfigDocument = new TypedDocumentString(`
   }
 }
     `) as unknown as TypedDocumentString<UploadConfigQuery, UploadConfigQueryVariables>;
+export const SupportedFormatsDocument = new TypedDocumentString(`
+    query SupportedFormats {
+  supportedFormats {
+    id
+    displayName
+    extensions
+    mimeType
+    uploadAcceptMimes
+    capabilities {
+      defaultReader
+      supportsNativeViewer
+      progressModel
+      thumbnail
+      supportsPageAnalysis
+      supportsReadium
+      supportsSearch
+      supportsOpdsPse
+      supportsKoboSync
+    }
+  }
+}
+    `) as unknown as TypedDocumentString<SupportedFormatsQuery, SupportedFormatsQueryVariables>;

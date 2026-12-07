@@ -1,5 +1,9 @@
-import { useGraphQLUploadMutation } from '@stump/client'
-import { formatBytes } from '@stump/client'
+import {
+	buildUploadAcceptMap,
+	formatBytes,
+	useGraphQLUploadMutation,
+	useSupportedFormats,
+} from '@stump/client'
 import {
 	Accordion,
 	Button,
@@ -124,19 +128,14 @@ export default function UploadModal() {
 		})
 	}, [])
 
+	const { formats } = useSupportedFormats()
+	const uploadAccept = useMemo(
+		() => buildUploadAcceptMap(formats, uploadType ?? 'books'),
+		[formats, uploadType],
+	)
+
 	const { getRootProps, getInputProps, isFileDialogActive, isDragActive } = useDropzone({
-		accept: {
-			'application/zip': uploadType === 'books' ? ['.zip', '.cbz'] : ['.zip'],
-			...(uploadType === 'books'
-				? {
-						'application/epub+zip': ['.epub'],
-						'application/pdf': [],
-						'application/vnd.comicbook+zip': ['.cbz'],
-						'application/vnd.comicbook-rar': ['.cbr'],
-						'application/vnd.rar': ['.rar', '.cbr'],
-					}
-				: {}),
-		},
+		accept: uploadAccept,
 		maxSize: uploadConfig?.maxFileUploadSize ?? 0,
 		multiple: uploadType === 'books',
 		onDrop: handleDrop,

@@ -1,4 +1,4 @@
-import { EBOOK_EXTENSION, PDF_EXTENSION, useGraphQLMutation } from '@stump/client'
+import { resolveFormatCapabilities, useGraphQLMutation } from '@stump/client'
 import { extractErrorMessage, FragmentType, graphql, useFragment } from '@stump/graphql'
 import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
@@ -10,6 +10,11 @@ const fragment = graphql(`
 	fragment BookReadingActions on Media {
 		id
 		extension
+		capabilities {
+			defaultReader
+			supportsNativeViewer
+			progressModel
+		}
 		readProgress {
 			page
 			locator {
@@ -74,25 +79,27 @@ export function useBookReadingActions(data: BookReadingActionsRef) {
 	const isPreviouslyCompleted = !!book.readHistory?.length
 	const isUntouched = !isReading && !isPreviouslyCompleted
 
-	const isEpub = EBOOK_EXTENSION.test(book.extension) || !!book.readProgress?.locator?.href
+	const capabilities = resolveFormatCapabilities(book.extension, book.capabilities)
+	const isLocatorBased =
+		capabilities.progressModel === 'LOCATOR' || !!book.readProgress?.locator?.href
 	const page = book.readProgress?.page
 
 	const readFromBeginning = (isIncognito?: boolean) =>
-		paths.bookReader(book.id, isEpub ? { isEpub, isIncognito } : { page: 1, isIncognito })
+		paths.bookReader(book.id, isLocatorBased ? { isIncognito } : { isIncognito, page: 1 })
 
 	const getResumeLink = () => {
-		if (isEpub) return paths.bookReader(book.id, { isEpub })
+		if (isLocatorBased) return paths.bookReader(book.id)
 		if (page) return paths.bookReader(book.id, { page })
 		return readFromBeginning()
 	}
 
 	const links = {
-		resume: getResumeLink(),
 		fromBeginning: readFromBeginning(),
 		incognito: readFromBeginning(true),
-		nativePdf: PDF_EXTENSION.test(book.extension)
-			? paths.bookReader(book.id, { isPdf: true, isStreaming: false })
+		nativePdf: capabilities.supportsNativeViewer
+			? paths.bookReader(book.id, { mode: 'native' })
 			: undefined,
+		resume: getResumeLink(),
 	}
 
 	return {

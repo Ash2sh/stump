@@ -1,10 +1,4 @@
-import {
-	ARCHIVE_EXTENSION,
-	EBOOK_EXTENSION,
-	PDF_EXTENSION,
-	queryClient,
-	useGraphQL,
-} from '@stump/client'
+import { findFormatByExtension, findFormatByFileName, queryClient, useGraphQL } from '@stump/client'
 import { cn } from '@stump/components'
 import { graphql, MediaAtPathQuery } from '@stump/graphql'
 import { Api } from '@stump/sdk'
@@ -28,12 +22,12 @@ function getIconSrc(path: string, isDirectory: boolean, isDark: boolean): string
 		return isDark ? '/assets/icons/Folder.png' : '/assets/icons/Folder_Light.png'
 	}
 
-	const ext = path.split('.').pop()?.toLowerCase() ?? ''
+	const format = findFormatByFileName(path) ?? findFormatByExtension(path.split('.').pop())
 
-	if (ARCHIVE_EXTENSION.test(ext) || EBOOK_EXTENSION.test(ext)) {
-		return isDark ? '/assets/icons/Archive.png' : '/assets/icons/Archive_Light.png'
-	} else if (PDF_EXTENSION.test(ext)) {
+	if (format?.id === 'pdf') {
 		return isDark ? '/assets/icons/Document_pdf.png' : '/assets/icons/Document_pdf_Light.png'
+	} else if (format) {
+		return isDark ? '/assets/icons/Archive.png' : '/assets/icons/Archive_Light.png'
 	} else {
 		return isDark ? '/assets/icons/Document.png' : '/assets/icons/Document_Light.png'
 	}

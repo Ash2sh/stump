@@ -82,6 +82,7 @@ impl IntoResponse for Xml {
 
 /// [`BufferResponse`] is a wrapper struct to return a buffer of any Stump-compliant (see [`ContentType`])
 /// Content-Type correctly in Axum.
+#[allow(dead_code)]
 pub struct BufferResponse {
 	pub content_type: ContentType,
 	pub data: Vec<u8>,

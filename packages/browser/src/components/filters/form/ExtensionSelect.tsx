@@ -1,4 +1,6 @@
+import { getSupportedExtensions, useSupportedFormats } from '@stump/client'
 import { Label, NativeSelect } from '@stump/components'
+import { useMemo } from 'react'
 import { useFormContext } from 'react-hook-form'
 
 import { useTranslate } from '@/hooks/useTranslate'
@@ -8,6 +10,16 @@ import { MediaFilterFormSchema } from './MediaFilterForm'
 export default function ExtensionSelect() {
 	const { t } = useTranslate()
 	const form = useFormContext<MediaFilterFormSchema>()
+	const { formats } = useSupportedFormats()
+
+	const extensionOptions = useMemo(
+		() =>
+			getSupportedExtensions(formats).map((ext) => ({
+				label: ext.toUpperCase(),
+				value: ext,
+			})),
+		[formats],
+	)
 
 	return (
 		<div className="py-1.5">
@@ -17,12 +29,7 @@ export default function ExtensionSelect() {
 			<NativeSelect
 				options={[
 					{ label: t('mediaFilterForm.extensionSelect.any'), value: '' },
-					{ label: 'CBZ', value: 'cbz' },
-					{ label: 'CBR', value: 'cbr' },
-					{ label: 'ZIP', value: 'zip' },
-					{ label: 'RAR', value: 'rar' },
-					{ label: 'EPUB', value: 'epub' },
-					{ label: 'PDF', value: 'pdf' },
+					...extensionOptions,
 				]}
 				{...form.register('extension')}
 			/>
