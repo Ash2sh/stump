@@ -1,9 +1,9 @@
 import {
-	ARCHIVE_EXTENSION,
-	EBOOK_EXTENSION,
-	PDF_EXTENSION,
+	findFormatByFileName,
 	queryClient,
+	type SupportedFormatInfo,
 	useGraphQL,
+	useSupportedFormats,
 } from '@stump/client'
 import { cn } from '@stump/components'
 import { graphql, MediaAtPathQuery } from '@stump/graphql'
@@ -23,17 +23,22 @@ type Props = {
 	containerClassName?: string
 }
 
-function getIconSrc(path: string, isDirectory: boolean, isDark: boolean): string {
+function getIconSrc(
+	path: string,
+	isDirectory: boolean,
+	isDark: boolean,
+	formats: readonly SupportedFormatInfo[],
+): string {
 	if (isDirectory) {
 		return isDark ? '/assets/icons/Folder.png' : '/assets/icons/Folder_Light.png'
 	}
 
-	const ext = path.split('.').pop()?.toLowerCase() ?? ''
+	const format = findFormatByFileName(path, formats)
 
-	if (ARCHIVE_EXTENSION.test(ext) || EBOOK_EXTENSION.test(ext)) {
-		return isDark ? '/assets/icons/Archive.png' : '/assets/icons/Archive_Light.png'
-	} else if (PDF_EXTENSION.test(ext)) {
+	if (format?.id === 'pdf') {
 		return isDark ? '/assets/icons/Document_pdf.png' : '/assets/icons/Document_pdf_Light.png'
+	} else if (format) {
+		return isDark ? '/assets/icons/Archive.png' : '/assets/icons/Archive_Light.png'
 	} else {
 		return isDark ? '/assets/icons/Document.png' : '/assets/icons/Document_Light.png'
 	}
@@ -44,6 +49,7 @@ export default function FileThumbnail({ path, isDirectory, thumbSize, containerC
 		preferences: { thumbnailRatio },
 	} = usePreferences()
 	const { isDarkVariant } = useTheme()
+	const { formats } = useSupportedFormats()
 
 	const [failedThumbnailUrl, setFailedThumbnailUrl] = useState<string>()
 	const { data } = useGraphQL(
@@ -55,7 +61,7 @@ export default function FileThumbnail({ path, isDirectory, thumbSize, containerC
 	const book = data?.mediaByPath
 	const showFallback = !!book && failedThumbnailUrl === book.thumbnail.url
 
-	const iconSrc = publicUrl(getIconSrc(path, isDirectory, isDarkVariant))
+	const iconSrc = publicUrl(getIconSrc(path, isDirectory, isDarkVariant, formats))
 
 	if (thumbSize != undefined) {
 		if (isDirectory || showFallback || !book) {

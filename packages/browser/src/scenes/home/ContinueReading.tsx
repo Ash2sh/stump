@@ -25,6 +25,9 @@ const ContinueReadingBookFragment = graphql(`
 		resolvedName
 		pages
 		extension
+		capabilities {
+			progressModel
+		}
 		thumbnail {
 			url
 			metadata {
@@ -178,8 +181,8 @@ const ContinueReadingCard = memo(function ContinueReadingCard({
 
 	const progress = useMemo(() => {
 		if (!data.readProgress) return null
-		return readProgressPercent(data.readProgress, data.pages, data.extension)
-	}, [data.readProgress, data.pages, data.extension])
+		return readProgressPercent(data.readProgress, data.pages, data.extension, data.capabilities)
+	}, [data.capabilities, data.readProgress, data.pages, data.extension])
 
 	const placeholderData: ThumbnailPlaceholderData | undefined = useMemo(() => {
 		const meta = data.thumbnail.metadata
@@ -191,7 +194,7 @@ const ContinueReadingCard = memo(function ContinueReadingCard({
 		}
 	}, [data.thumbnail.metadata])
 
-	const isEbookProgress = isEbookReadProgress(data.readProgress, data.extension)
+	const isEbookProgress = isEbookReadProgress(data.readProgress, data.extension, data.capabilities)
 	const pagesLeft = data.pages - (data.readProgress?.page || 0)
 	const progressPercent = progress ?? 0
 

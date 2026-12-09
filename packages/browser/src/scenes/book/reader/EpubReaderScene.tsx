@@ -1,36 +1,19 @@
-import { useSDK } from '@stump/client'
-import { useQueryClient } from '@tanstack/react-query'
-import { useEffect } from 'react'
-import { useParams, useSearchParams } from 'react-router'
+import { Navigate, useParams, useSearchParams } from 'react-router'
 
-import { ReadiumWebReader } from '@/components/readers/epub/readium'
+import { usePaths } from '@/paths'
 
 /**
- * EPUB reader scene — Readium streaming is the production reader.
- * Legacy epub.js remains in-tree for now.
+ * Legacy EPUB reader route kept as a backward-compatible redirect into the unified reader.
  */
 export default function EpubReaderScene() {
-	const { sdk } = useSDK()
+	const paths = usePaths()
 	const { id } = useParams()
+	const [search] = useSearchParams()
 
 	if (!id) {
 		throw new Error('Media id is required')
 	}
 
-	const [search] = useSearchParams()
 	const isIncognito = search.get('incognito') === 'true'
-
-	const client = useQueryClient()
-	useEffect(() => {
-		return () => {
-			client.invalidateQueries({
-				exact: false,
-				predicate: ({ queryKey: [root] }) => root === sdk.cacheKeys.bookReader,
-			})
-			client.invalidateQueries({ exact: false, queryKey: [sdk.cacheKeys.bookOverview] })
-			client.invalidateQueries({ exact: false, queryKey: [sdk.cacheKeys.inProgress] })
-		}
-	}, [client, sdk.cacheKeys])
-
-	return <ReadiumWebReader id={id} isIncognito={isIncognito} />
+	return <Navigate to={paths.bookReader(id, { isIncognito })} replace />
 }

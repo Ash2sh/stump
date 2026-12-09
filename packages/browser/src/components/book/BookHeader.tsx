@@ -1,4 +1,4 @@
-import { useGraphQLMutation, useSDK } from '@stump/client'
+import { resolveFormatCapabilities, useGraphQLMutation, useSDK } from '@stump/client'
 import { type DropdownItemGroup } from '@stump/components'
 import { FragmentType, graphql, useFragment, UserPermission } from '@stump/graphql'
 import {
@@ -32,6 +32,10 @@ const fragment = graphql(`
 		resolvedName
 		pages
 		extension
+		capabilities {
+			thumbnail
+			supportsPageAnalysis
+		}
 		series {
 			id
 			resolvedName
@@ -80,10 +84,13 @@ export function BookHeader({ fragment: fragmentRef, onInfoClick }: Props) {
 		deleteReadHistory,
 	} = useBookReadingActions(book)
 
+	const capabilities = resolveFormatCapabilities(book.extension, book.capabilities)
+
 	const thumbnail = useBookThumbnailActions({
 		bookId: book.id,
-		pages: book.pages,
+		capabilities: book.capabilities,
 		extension: book.extension,
+		pages: book.pages,
 	})
 	const { mutate: analyze, isPending: isAnalyzing } = useGraphQLMutation(analyzeMutation, {
 		onSuccess: () => toast.success('Analysis started'),
@@ -98,9 +105,12 @@ export function BookHeader({ fragment: fragmentRef, onInfoClick }: Props) {
 
 	const canManage = MANAGE_PERMISSIONS.some((permission) => checkPermission(permission))
 	const canDownload = checkPermission(UserPermission.DownloadFile)
-	const canAnalyze = checkPermission(UserPermission.ManageLibrary)
+	const canAnalyze =
+		checkPermission(UserPermission.ManageLibrary) && capabilities.supportsPageAnalysis
 	const canEditThumbnail = checkPermission(UserPermission.EditThumbnails)
 	const canUpload = thumbnail.canUpload
+	const canChoosePage = capabilities.thumbnail !== 'UPLOAD_ONLY'
+	const hasThumbnailActions = canChoosePage || canUpload
 	const canEmail =
 		checkPermission(UserPermission.EmailSend) || checkPermission(UserPermission.EmailArbitrarySend)
 
@@ -184,17 +194,21 @@ export function BookHeader({ fragment: fragmentRef, onInfoClick }: Props) {
 							},
 						]
 					: []),
-				...(canEditThumbnail
+				...(canEditThumbnail && hasThumbnailActions
 					? [
 							{
 								label: translate('shared.common.thumbnail'),
 								leftIcon: <Image />,
 								subItems: [
-									{
-										label: t('thumbnailSelector.chooseAPage'),
-										leftIcon: <ImagePlus />,
-										onClick: thumbnail.openPageSelector,
-									},
+									...(canChoosePage
+										? [
+												{
+													label: t('thumbnailSelector.chooseAPage'),
+													leftIcon: <ImagePlus />,
+													onClick: thumbnail.openPageSelector,
+												},
+											]
+										: []),
 									...(canUpload
 										? [
 												{

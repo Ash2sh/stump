@@ -1,16 +1,19 @@
-import { useParams } from 'react-router'
+import { Navigate, useParams, useSearchParams } from 'react-router'
 
-import NativePDFViewer from '@/components/readers/pdf/NativePDFViewer'
+import { usePaths } from '@/paths'
 
 /**
- * A scene for reading PDFs using the native PDF viewer in the browser.
+ * Legacy native PDF reader route kept as a backward-compatible redirect into the unified reader.
  */
 export default function PDFReaderScene() {
+	const paths = usePaths()
 	const { id } = useParams()
+	const [search] = useSearchParams()
 
 	if (!id) {
 		throw new Error('Media ID is required')
 	}
 
-	return <NativePDFViewer id={id} />
+	const isIncognito = search.get('incognito') === 'true'
+	return <Navigate to={paths.bookReader(id, { isIncognito, mode: 'native' })} replace />
 }

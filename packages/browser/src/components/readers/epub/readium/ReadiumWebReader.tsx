@@ -115,6 +115,17 @@ const query = graphql(`
 				resolvedName
 				pages
 				extension
+				capabilities {
+					defaultReader
+					supportsNativeViewer
+					progressModel
+					thumbnail
+					supportsPageAnalysis
+					supportsReadium
+					supportsSearch
+					supportsOpdsPse
+					supportsKoboSync
+				}
 				readProgress {
 					percentageCompleted
 					page
