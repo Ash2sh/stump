@@ -12,6 +12,7 @@ type BookReaderParams = {
 	isAnimated?: boolean
 	isStreaming?: boolean
 	isIncognito?: boolean
+	mode?: 'native' | 'stream'
 }
 
 type SettingsPage =
@@ -53,7 +54,7 @@ const pathsInternal = {
 	bookReadingTimeline: (id: string) => `/books/${id}/reading-timeline`,
 	bookReader: (
 		id: string,
-		{ isEpub, isPdf, isAnimated, page, isStreaming, isIncognito }: BookReaderParams = {},
+		{ isEpub, isPdf, isAnimated, page, isStreaming, isIncognito, mode }: BookReaderParams = {},
 	) => {
 		const baseUrl = pathsInternal.bookOverview(id)
 		const searchParams = new URLSearchParams()
@@ -62,23 +63,20 @@ const pathsInternal = {
 			searchParams.append('incognito', 'true')
 		}
 
-		if (isEpub) {
-			return `${baseUrl}/epub-reader?${searchParams.toString()}`
+		if (mode === 'native' || (isPdf && isStreaming === false)) {
+			searchParams.append('mode', 'native')
+		} else if (!isEpub) {
+			if (isAnimated) {
+				searchParams.append('animated', 'true')
+			}
+
+			if (page) {
+				searchParams.append('page', page.toString())
+			}
 		}
 
-		if (isPdf && !isStreaming) {
-			return `${baseUrl}/pdf-reader?${searchParams.toString()}`
-		}
-
-		if (isAnimated) {
-			searchParams.append('animated', 'true')
-		}
-
-		if (page) {
-			searchParams.append('page', page.toString())
-		}
-
-		return `${baseUrl}/reader?${searchParams.toString()}`
+		const qs = searchParams.toString()
+		return qs ? `${baseUrl}/reader?${qs}` : `${baseUrl}/reader`
 	},
 	bookSearch: () => '/books',
 	bookSearchWithFilter: (filters: MediaFilterInput) => {

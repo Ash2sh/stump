@@ -1,4 +1,5 @@
 import {
+	type FormatCapabilitiesLike,
 	useGraphQLMutation,
 	useGraphQLUploadMutation,
 	useSDK,
@@ -43,12 +44,13 @@ type Params = {
 	bookId: string
 	pages: number
 	extension: string
+	capabilities?: Partial<FormatCapabilitiesLike> | null
 }
 
 /**
  * The state, mutations, and dialogs for changing a book's thumbnail
  */
-export function useBookThumbnailActions({ bookId, pages, extension }: Params) {
+export function useBookThumbnailActions({ bookId, pages, extension, capabilities }: Params) {
 	const { t, translate } = useTranslate()
 	const { sdk } = useSDK()
 	const queryClient = useQueryClient()
@@ -114,6 +116,7 @@ export function useBookThumbnailActions({ bookId, pages, extension }: Params) {
 						bookId={bookId}
 						pages={pages}
 						extension={extension}
+						capabilities={capabilities}
 						selectedPage={page}
 						onSelectPage={setPage}
 					/>

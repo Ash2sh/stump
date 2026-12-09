@@ -1,4 +1,8 @@
-import { EBOOK_EXTENSION, parseGraphQLPercentageDecimal } from '@stump/client'
+import {
+	type FormatCapabilitiesLike,
+	parseGraphQLPercentageDecimal,
+	resolveFormatCapabilities,
+} from '@stump/client'
 
 export type ReadProgressLike =
 	| {
@@ -9,36 +13,42 @@ export type ReadProgressLike =
 	| null
 	| undefined
 
-export function isEbookExtension(extension: string): boolean {
-	return EBOOK_EXTENSION.test(extension)
+export function isEbookExtension(
+	extension: string,
+	capabilities?: Partial<FormatCapabilitiesLike> | null,
+): boolean {
+	return resolveFormatCapabilities(extension, capabilities).progressModel === 'LOCATOR'
 }
 
 /**
- * Whether read progress should be treated as ebook (percentage) rather than paged.
+ * Whether read progress should be treated as locator/ebook percentage rather than paged.
  */
 export function isEbookReadProgress(
 	readProgress: ReadProgressLike,
 	extension?: string | null,
+	capabilities?: Partial<FormatCapabilitiesLike> | null,
 ): boolean {
 	if (!readProgress) return false
 	if (readProgress.locator?.href) return true
-	if (extension && isEbookExtension(extension)) return true
+	if (capabilities?.progressModel === 'LOCATOR') return true
+	if (extension && isEbookExtension(extension, capabilities)) return true
 	return false
 }
 
 /**
  * Progress percent for library cards and continue-reading surfaces.
- * Prefers ebook percentage when available; falls back to page-based progress.
+ * Prefers locator percentage when available; falls back to page-based progress.
  */
 export function readProgressPercent(
 	readProgress: ReadProgressLike,
 	pages: number,
 	extension?: string | null,
+	capabilities?: Partial<FormatCapabilitiesLike> | null,
 ): number | null {
 	if (!readProgress) return null
 
 	const { percentageCompleted, page } = readProgress
-	const isEbook = isEbookReadProgress(readProgress, extension)
+	const isEbook = isEbookReadProgress(readProgress, extension, capabilities)
 
 	const percentage = parseGraphQLPercentageDecimal(percentageCompleted)
 	if (isEbook && percentage != null) {

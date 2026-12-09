@@ -1,4 +1,4 @@
-import { getThumbnailTintColor } from '@stump/client'
+import { getThumbnailTintColor, resolveFormatCapabilities } from '@stump/client'
 import { formatBytes } from '@stump/client'
 import { cn, ProgressBar, Text } from '@stump/components'
 import { FragmentType, graphql, useFragment } from '@stump/graphql'
@@ -10,7 +10,7 @@ import { usePreferences } from '@/hooks/usePreferences'
 import { useTheme } from '@/hooks/useTheme'
 import { usePaths } from '@/paths'
 import { usePrefetchBooksAfterCursor } from '@/scenes/book/BooksAfterCursor'
-import { isEbookExtension, isEbookReadProgress, readProgressPercent } from '@/utils/readingProgress'
+import { isEbookReadProgress, readProgressPercent } from '@/utils/readingProgress'
 
 import { ThumbnailImage } from '../thumbnail/ThumbnailImage'
 import { usePrefetchBook } from './useBookOverview'
@@ -20,6 +20,10 @@ export const BookCardFragment = graphql(`
 		id
 		resolvedName
 		extension
+		capabilities {
+			defaultReader
+			progressModel
+		}
 		pages
 		size
 		status
@@ -84,11 +88,22 @@ const BookCard = memo(function BookCard({
 		[prefetchBook, prefetchBooksAfterCursor, data.id],
 	)
 
+	const capabilities = useMemo(
+		() => resolveFormatCapabilities(data.extension, data.capabilities),
+		[data.capabilities, data.extension],
+	)
+	const isEbook = capabilities.progressModel === 'LOCATOR'
+
 	const progress = useMemo(() => {
 		if (!data.readProgress && !data.readHistory) {
 			return null
 		} else if (data.readProgress) {
-			const percent = readProgressPercent(data.readProgress, data.pages, data.extension)
+			const percent = readProgressPercent(
+				data.readProgress,
+				data.pages,
+				data.extension,
+				data.capabilities,
+			)
 			if (percent != null) {
 				return percent
 			}
@@ -118,16 +133,13 @@ const BookCard = memo(function BookCard({
 
 		return readingLink || shouldSkipOverview
 			? paths.bookReader(data.id, {
-					isEpub: isEbookExtension(data.extension),
-					page: isEbookExtension(data.extension)
-						? undefined
-						: (data.readProgress?.page ?? undefined),
+					page: isEbook ? undefined : (data.readProgress?.page ?? undefined),
 				})
 			: paths.bookOverview(data.id)
-	}, [readingLink, data.id, data.extension, onSelect, data.readProgress, data.libraryConfig, paths])
+	}, [readingLink, data.id, isEbook, onSelect, data.readProgress, data.libraryConfig, paths])
 
 	const isMissing = data.status === 'MISSING'
-	const isEbookProgress = isEbookReadProgress(data.readProgress, data.extension)
+	const isEbookProgress = isEbookReadProgress(data.readProgress, data.extension, data.capabilities)
 	const pagesLeft = data.pages - (data.readProgress?.page || 0)
 	const progressPercent = progress ?? 0
 

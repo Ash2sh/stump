@@ -1,4 +1,4 @@
-import { formatBytes } from '@stump/client'
+import { formatBytes, type FormatCapabilitiesLike, resolveFormatCapabilities } from '@stump/client'
 import { Badge, Link, Text } from '@stump/components'
 import { FragmentType, Media, MediaMetadataModelOrdering, MediaModelOrdering } from '@stump/graphql'
 import { ColumnSort } from '@stump/sdk'
@@ -6,7 +6,6 @@ import { CellContext, ColumnDef, createColumnHelper } from '@tanstack/react-tabl
 import { format, intlFormat } from 'date-fns'
 
 import { usePaths } from '@/paths'
-import { isEbookExtension } from '@/utils/readingProgress'
 
 import { BookCardFragment } from '../BookCard'
 import BookLinksCell from './BookLinksCell'
@@ -49,20 +48,20 @@ const coverColumn = columnHelper.display({
 	size: 40,
 })
 
-function NameColumnCell({
-	getValue,
-	row: {
-		original: { id, extension, libraryConfig, readProgress },
-	},
-}: CellContext<Media, string>) {
+function NameColumnCell({ getValue, row: { original } }: CellContext<Media, string>) {
+	const { id, extension, libraryConfig, readProgress } = original
 	const paths = usePaths()
+	const capabilities = resolveFormatCapabilities(
+		extension,
+		(original as { capabilities?: Partial<FormatCapabilitiesLike> | null }).capabilities,
+	)
+	const isLocator = capabilities.progressModel === 'LOCATOR'
 	return (
 		<Link
 			to={
 				libraryConfig?.skipBookOverview
 					? paths.bookReader(id, {
-							isEpub: isEbookExtension(extension),
-							page: isEbookExtension(extension) ? undefined : (readProgress?.page ?? undefined),
+							page: isLocator ? undefined : (readProgress?.page ?? undefined),
 						})
 					: paths.bookOverview(id)
 			}

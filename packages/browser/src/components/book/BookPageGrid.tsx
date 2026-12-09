@@ -1,4 +1,4 @@
-import { useSDK } from '@stump/client'
+import { type FormatCapabilitiesLike, resolveFormatCapabilities, useSDK } from '@stump/client'
 import { cx } from '@stump/components'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { useCallback, useMemo, useState } from 'react'
@@ -14,18 +14,21 @@ type Props = {
 	bookId: string
 	pages: number
 	extension: string
+	capabilities?: Partial<FormatCapabilitiesLike> | null
 }
 
 export default function BookPageGrid({
 	bookId,
 	pages,
 	extension,
+	capabilities,
 	selectedPage,
 	onSelectPage,
 }: Props) {
 	const [scrollElement, setScrollElement] = useState<HTMLDivElement | null>(null)
-	// EPUB pages past the cover are chapters, which the server rejects as a thumbnail
-	const selectablePages = extension.toLowerCase() === 'epub' ? 1 : pages
+	const { thumbnail } = resolveFormatCapabilities(extension, capabilities)
+	const selectablePages =
+		thumbnail === 'COVER_ONLY' ? Math.min(pages, 1) : thumbnail === 'UPLOAD_ONLY' ? 0 : pages
 
 	return (
 		<div className="h-96 w-full flex-1">
