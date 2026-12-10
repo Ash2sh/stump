@@ -13,11 +13,15 @@ export default function EpubReaderFooter() {
 	if (!bookMeta) return null
 
 	const { chapter } = bookMeta
-	const totalProgression = chapter.totalProgression ?? progress ?? 0
+	const totalProgression = progress ?? chapter.totalProgression ?? 0
 	const pct = Math.round(Math.min(1, Math.max(0, totalProgression)) * 100)
+	const displayPosition =
+		progress != null && progress >= 1 && chapter.totalPositions != null
+			? chapter.totalPositions
+			: chapter.locatorPosition
 	const positionLabel =
-		chapter.locatorPosition != null && chapter.totalPositions != null
-			? `${chapter.locatorPosition} / ${chapter.totalPositions}`
+		displayPosition != null && chapter.totalPositions != null
+			? `${displayPosition} / ${chapter.totalPositions}`
 			: `${pct}%`
 
 	return (

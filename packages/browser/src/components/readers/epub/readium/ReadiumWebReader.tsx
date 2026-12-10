@@ -14,6 +14,7 @@ import {
 	graphql,
 	ReadingDirection,
 	type ReadiumLocator,
+	type ReadiumWebReaderQuery,
 } from '@stump/graphql'
 import type { EpubSearchResponse } from '@stump/sdk'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -241,6 +242,8 @@ export default function ReadiumWebReader({ id, isIncognito }: Props) {
 		ebook.media?.readProgress?.locator ?? null,
 	)
 	const hasReachedEndRef = useRef(false)
+	const isUnmountedRef = useRef(false)
+	const pendingProgressMutationsRef = useRef(0)
 
 	const [openState, setOpenState] = useState<LoadState>({ status: 'loading' })
 	const [currentLocator, setCurrentLocator] = useState<Locator | null>(null)
@@ -251,9 +254,28 @@ export default function ReadiumWebReader({ id, isIncognito }: Props) {
 	// Intentionally does not invalidate `['readiumWebReader', id]` on every success — progress
 	// mutations fire on (debounced) every position change, and refetching the reader's own
 	// suspense query that often would cause avoidable re-renders / flicker while reading.
+	// Instead, `persistLocator` keeps `['readiumWebReader', id]` synchronously updated in cache,
+	// and unmount/onSettled clears inactive reader cache and refreshes overview/continue-reading.
 	const { mutate } = useGraphQLMutation(mutation, {
 		onSuccess: () => {
 			lastSyncedElapsedRef.current = timer.getCurrentTime()
+		},
+		onSettled: () => {
+			pendingProgressMutationsRef.current = Math.max(0, pendingProgressMutationsRef.current - 1)
+			if (isUnmountedRef.current && pendingProgressMutationsRef.current === 0) {
+				queryClient.removeQueries({
+					queryKey: ['readiumWebReader', id],
+					exact: true,
+					type: 'inactive',
+				})
+				void Promise.all([
+					queryClient.invalidateQueries({
+						queryKey: [sdk.cacheKeys.bookOverview, id],
+						exact: false,
+					}),
+					queryClient.invalidateQueries({ queryKey: [sdk.cacheKeys.inProgress], exact: false }),
+				])
+			}
 		},
 	})
 
@@ -329,6 +351,7 @@ export default function ReadiumWebReader({ id, isIncognito }: Props) {
 
 			const totalSeconds = timer.getCurrentTime()
 			const delta = Math.max(0, totalSeconds - lastSyncedElapsedRef.current)
+			pendingProgressMutationsRef.current += 1
 
 			mutate({
 				id: ebook.media?.id || '',
@@ -346,14 +369,14 @@ export default function ReadiumWebReader({ id, isIncognito }: Props) {
 	const persistLocator = useCallback(
 		(locator: Locator, opts?: { isComplete?: boolean }) => {
 			const totalProgression = locator.locations.totalProgression
-			const percentage =
-				opts?.isComplete || (totalProgression != null && totalProgression >= 0.999)
-					? 1
-					: (totalProgression ?? localProgress ?? 0)
+			const isComplete = Boolean(
+				opts?.isComplete || (totalProgression != null && totalProgression >= 0.999),
+			)
+			const percentage = isComplete ? 1 : (totalProgression ?? localProgress ?? 0)
 
 			const chapterTitle = findChapterTitle(locator.href, parseToc(ebook.toc)) ?? locator.title
 			const payload = toolkitLocatorToInput(locator, chapterTitle)
-			lastSyncedLocatorRef.current = {
+			const syncedLocator: ReadiumLocator = {
 				chapterTitle: payload.chapterTitle ?? '',
 				href: payload.href,
 				title: payload.title,
@@ -369,16 +392,39 @@ export default function ReadiumWebReader({ id, isIncognito }: Props) {
 					: null,
 				text: payload.text ?? null,
 			}
+			lastSyncedLocatorRef.current = syncedLocator
+
+			if (!isIncognito) {
+				queryClient.setQueryData<ReadiumWebReaderQuery>(['readiumWebReader', id], (previous) => {
+					if (!previous?.epubById?.media) return previous
+					return {
+						...previous,
+						epubById: {
+							...previous.epubById,
+							media: {
+								...previous.epubById.media,
+								readProgress: {
+									...previous.epubById.media.readProgress,
+									percentageCompleted: String(percentage),
+									page: previous.epubById.media.readProgress?.page ?? null,
+									elapsedSeconds: timer.getCurrentTime(),
+									locator: syncedLocator,
+								},
+							},
+						},
+					}
+				})
+			}
 
 			updateProgress({
 				locator: payload,
 				percentage,
-				isComplete: opts?.isComplete || percentage >= 1,
+				isComplete: isComplete || percentage >= 1,
 			})
 
 			setLocalProgress(percentage)
 		},
-		[ebook.toc, localProgress, updateProgress],
+		[ebook.toc, id, isIncognito, localProgress, timer, updateProgress],
 	)
 
 	const debouncedPersist = useDebounce((locator: Locator) => {
@@ -386,22 +432,24 @@ export default function ReadiumWebReader({ id, isIncognito }: Props) {
 	}, 500)
 
 	const handlePositionChanged = useCallback(
-		(locator: Locator) => {
+		(locator: Locator, state?: { isAtEnd: boolean }) => {
 			setCurrentLocator(locator)
 
 			const total = locator.locations.totalProgression
-			if (total != null) {
-				setLocalProgress(total)
-			}
-
-			const atEnd = total != null && total >= 0.999
-			if (atEnd && !hasReachedEndRef.current) {
-				hasReachedEndRef.current = true
-				persistLocator(locator, { isComplete: true })
+			const atEnd = Boolean(state?.isAtEnd || (total != null && total >= 0.999))
+			if (atEnd) {
+				setLocalProgress(1)
+				if (!hasReachedEndRef.current) {
+					hasReachedEndRef.current = true
+					debouncedPersist.cancel()
+					persistLocator(locator, { isComplete: true })
+				}
 				return
 			}
-			if (!atEnd) {
-				hasReachedEndRef.current = false
+
+			hasReachedEndRef.current = false
+			if (total != null) {
+				setLocalProgress(total)
 			}
 
 			debouncedPersist(locator)
@@ -413,17 +461,26 @@ export default function ReadiumWebReader({ id, isIncognito }: Props) {
 	// `useDebounce` (rooks) returns a lodash `DebouncedFunc`, which synchronously invokes the
 	// pending call (if any) rather than waiting out the remaining debounce window.
 	useEffect(() => {
+		isUnmountedRef.current = false
 		return () => {
+			isUnmountedRef.current = true
 			if (!isIncognito) {
 				debouncedPersist.flush()
 			}
+			if (pendingProgressMutationsRef.current === 0) {
+				queryClient.removeQueries({
+					queryKey: ['readiumWebReader', id],
+					exact: true,
+					type: 'inactive',
+				})
+			}
 			void Promise.all([
-				queryClient.invalidateQueries({ queryKey: ['bookOverview', id], exact: false }),
-				queryClient.invalidateQueries({ queryKey: ['keepReading'], exact: false }),
+				queryClient.invalidateQueries({ queryKey: [sdk.cacheKeys.bookOverview, id], exact: false }),
+				queryClient.invalidateQueries({ queryKey: [sdk.cacheKeys.inProgress], exact: false }),
 			])
 		}
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [id, isIncognito])
+	}, [id, isIncognito, sdk.cacheKeys.bookOverview, sdk.cacheKeys.inProgress])
 
 	const opened = openState.status === 'ready' ? openState.opened : null
 	const initialLocator = openState.status === 'ready' ? openState.initialLocator : undefined
@@ -625,8 +682,14 @@ export default function ReadiumWebReader({ id, isIncognito }: Props) {
 	}, [currentLocator, toc, opened])
 
 	const onPaginateForward = useCallback(() => {
-		void api.goForward()
-	}, [api])
+		void api.goForward().then((moved) => {
+			if (!moved && currentLocator && !hasReachedEndRef.current) {
+				hasReachedEndRef.current = true
+				debouncedPersist.cancel()
+				persistLocator(currentLocator, { isComplete: true })
+			}
+		})
+	}, [api, currentLocator, debouncedPersist, persistLocator])
 
 	const onPaginateBackward = useCallback(() => {
 		void api.goBackward()
@@ -735,16 +798,16 @@ export default function ReadiumWebReader({ id, isIncognito }: Props) {
 			const prevKey = isLtr ? 'ArrowLeft' : 'ArrowRight'
 			if (event.key === nextKey) {
 				event.preventDefault()
-				void api.goForward()
+				onPaginateForward()
 			} else if (event.key === prevKey) {
 				event.preventDefault()
-				void api.goBackward()
+				onPaginateBackward()
 			}
 		}
 
 		window.addEventListener('keydown', handleKeyDown, { capture: true })
 		return () => window.removeEventListener('keydown', handleKeyDown, { capture: true })
-	}, [api, readingDirection])
+	}, [onPaginateBackward, onPaginateForward, readingDirection])
 
 	if (!ebook.media) {
 		return null
