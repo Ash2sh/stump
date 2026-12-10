@@ -31,7 +31,7 @@ type UseReadiumNavigatorArgs = {
 	initialLocator?: Locator
 	allowedDomains: string[]
 	preferences: IEpubPreferences
-	onPositionChanged: (locator: Locator) => void
+	onPositionChanged: (locator: Locator, state?: { isAtEnd: boolean }) => void
 	onToggleControls?: () => void
 	onTextSelected?: (selection: BasicTextSelection) => void
 	onTextCleared?: () => void
@@ -237,9 +237,12 @@ export function useReadiumNavigator({
 					viewportChanged: () => {},
 					timelineItemChanged: () => {},
 					positionChanged: (locator: Locator) => {
+						const activeNav = navigator ?? navigatorRef.current
 						setCurrentLocator(locator)
-						syncNavButtons(navigatorRef.current)
-						onPositionChangedRef.current(locator)
+						syncNavButtons(activeNav)
+						onPositionChangedRef.current(locator, {
+							isAtEnd: activeNav ? !activeNav.canGoForward : false,
+						})
 						attachSelectionClearListeners()
 					},
 					// Return true to suppress Readium's built-in quarter-based tap

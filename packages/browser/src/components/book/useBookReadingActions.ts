@@ -1,4 +1,4 @@
-import { resolveFormatCapabilities, useGraphQLMutation } from '@stump/client'
+import { resolveFormatCapabilities, useGraphQLMutation, useSDK } from '@stump/client'
 import { extractErrorMessage, FragmentType, graphql, useFragment } from '@stump/graphql'
 import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
@@ -49,12 +49,19 @@ export type BookReadingActionsRef = FragmentType<typeof fragment>
 
 export function useBookReadingActions(data: BookReadingActionsRef) {
 	const book = useFragment(fragment, data)
+	const { sdk } = useSDK()
 	const paths = usePaths()
 	const client = useQueryClient()
 
 	const { translate } = useTranslate()
 
-	const onSuccess = () => client.invalidateQueries({ queryKey: ['bookOverview', book.id] })
+	const onSuccess = () => {
+		client.removeQueries({ queryKey: ['readiumWebReader', book.id], exact: true, type: 'inactive' })
+		void Promise.all([
+			client.invalidateQueries({ queryKey: [sdk.cacheKeys.bookOverview, book.id], exact: false }),
+			client.invalidateQueries({ queryKey: [sdk.cacheKeys.inProgress], exact: false }),
+		])
+	}
 
 	const onError = (title: string, error: unknown) => {
 		toast.error(title, {
