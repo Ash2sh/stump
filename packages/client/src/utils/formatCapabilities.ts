@@ -59,6 +59,30 @@ export const DEFAULT_SUPPORTED_FORMATS: SupportedFormatInfo[] = [
 		},
 	},
 	{
+		id: 'fb2',
+		displayName: 'FB2',
+		extensions: ['fb2.zip', 'fb2'],
+		uploadExtensions: ['fb2.zip', 'fb2'],
+		mimeType: 'application/x-fictionbook+xml',
+		uploadAcceptMimes: [
+			'application/x-fictionbook+xml',
+			'application/xml',
+			'text/xml',
+			'application/zip',
+		],
+		capabilities: {
+			defaultReader: 'REFLOWABLE',
+			supportsNativeViewer: false,
+			progressModel: 'LOCATOR',
+			thumbnail: 'COVER_ONLY',
+			supportsPageAnalysis: false,
+			supportsReadium: true,
+			supportsSearch: true,
+			supportsOpdsPse: false,
+			supportsKoboSync: false,
+		},
+	},
+	{
 		id: 'pdf',
 		displayName: 'PDF',
 		extensions: ['pdf'],
@@ -142,7 +166,7 @@ export function findFormatByFileName(
 	}
 
 	const basename = fileName.split(/[\\/]/).pop() ?? ''
-	if (!basename) return undefined
+	if (!basename || basename.startsWith('.')) return undefined
 
 	const lower = basename.toLowerCase()
 

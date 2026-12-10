@@ -29,7 +29,7 @@ describe('ExtensionSelect', () => {
 			within(select)
 				.getAllByRole('option')
 				.map(({ textContent }) => textContent),
-		).toEqual(['Any', 'CBR', 'CBZ', 'EPUB', 'PDF', 'RAR', 'ZIP'])
+		).toEqual(['Any', 'CBR', 'CBZ', 'EPUB', 'FB2', 'FB2.ZIP', 'PDF', 'RAR', 'ZIP'])
 
 		fireEvent.change(select, { target: { value: 'epub' } })
 		expect(screen.getByTestId('extension-value')).toHaveTextContent('epub')

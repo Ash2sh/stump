@@ -14,14 +14,14 @@ use crate::{
 			get_test_zip_path,
 		},
 		format::{
-			EpubFormat, MediaFormatHandler, OpenPublication, PdfFormat,
+			EpubFormat, Fb2Format, MediaFormatHandler, OpenPublication, PdfFormat,
 			PublicationMetadata, PublicationOutline, PublicationResource,
 			PublicationResourceData, PublicationRootInfo, PublicationSpineItem,
 			PublicationTocEntry, RarFormat, SpineSearchText, ZipFormat, all_handlers,
 			by_extension, capabilities_for_extension, capabilities_for_path,
 			capabilities_for_path_async, detect_path, is_supported_path, kobo_extensions,
-			open_publication, readium_extensions, supported_formats,
-			validate_book_upload, validate_series_upload_entry,
+			matched_extension_for_file_name, open_publication, readium_extensions,
+			supported_formats, validate_book_upload, validate_series_upload_entry,
 		},
 	},
 	readium::{
@@ -65,6 +65,30 @@ fn test_file_name_matching() {
 	assert!(!zip.matches_file_name(".cbz"));
 	assert!(zip.matches_upload_file_name("issue.cbz"));
 	assert!(!zip.matches_upload_file_name("archive.zip"));
+
+	let fb2 = Fb2Format.descriptor();
+	assert!(fb2.matches_file_name("novel.fb2"));
+	assert!(fb2.matches_file_name("NOVEL.FB2.ZIP"));
+	assert!(!fb2.matches_file_name(".fb2"));
+	assert!(!fb2.matches_file_name(".fb2.zip"));
+	assert!(!fb2.matches_file_name("subdir/.fb2"));
+	assert!(!fb2.matches_file_name("subdir\\.fb2.zip"));
+	assert!(!fb2.matches_file_name("dir.fb2/"));
+	assert!(!fb2.matches_file_name("novel.fb2 "));
+	assert!(fb2.matches_upload_file_name("novel.fb2"));
+	assert!(fb2.matches_upload_file_name("novel.fb2.zip"));
+
+	assert_eq!(
+		matched_extension_for_file_name("novel.fb2.zip"),
+		Some("fb2.zip")
+	);
+	assert_eq!(matched_extension_for_file_name("novel.fb2"), Some("fb2"));
+	assert_eq!(matched_extension_for_file_name("comic.cbz"), Some("cbz"));
+
+	use crate::fs_utils::PathUtils;
+	let parts = Path::new("/books/Dune.FB2.ZIP").file_parts();
+	assert_eq!(parts.file_stem, "Dune");
+	assert_eq!(parts.extension, "FB2.ZIP");
 }
 
 #[test]
@@ -145,7 +169,7 @@ fn test_misnamed_archive_falls_back_to_sniffed_handler() {
 #[test]
 fn test_capabilities_and_format_lists() {
 	let formats = supported_formats();
-	assert_eq!(formats.len(), 4);
+	assert_eq!(formats.len(), 5);
 
 	let epub_caps = capabilities_for_extension("EPUB");
 	assert_eq!(epub_caps.default_reader, Some(ReaderEngine::Reflowable));
@@ -156,6 +180,18 @@ fn test_capabilities_and_format_lists() {
 	assert!(epub_caps.supports_search);
 	assert!(!epub_caps.supports_opds_pse);
 	assert!(epub_caps.supports_kobo_sync);
+
+	for ext in ["fb2", "FB2", "fb2.zip", "FB2.ZIP"] {
+		let fb2_caps = capabilities_for_extension(ext);
+		assert_eq!(fb2_caps.default_reader, Some(ReaderEngine::Reflowable));
+		assert_eq!(fb2_caps.progress_model, ProgressModel::Locator);
+		assert_eq!(fb2_caps.thumbnail, ThumbnailCapability::CoverOnly);
+		assert!(!fb2_caps.supports_page_analysis);
+		assert!(fb2_caps.supports_readium);
+		assert!(fb2_caps.supports_search);
+		assert!(!fb2_caps.supports_opds_pse);
+		assert!(!fb2_caps.supports_kobo_sync);
+	}
 
 	let pdf_caps = capabilities_for_extension("pdf");
 	assert_eq!(pdf_caps.default_reader, Some(ReaderEngine::ImagePaged));
@@ -169,9 +205,10 @@ fn test_capabilities_and_format_lists() {
 	assert_eq!(unknown_caps.thumbnail, ThumbnailCapability::UploadOnly);
 	assert!(!unknown_caps.supports_readium);
 
-	assert_eq!(readium_extensions(), vec!["epub"]);
+	assert_eq!(readium_extensions(), vec!["epub", "fb2.zip", "fb2"]);
 	assert_eq!(kobo_extensions(), vec!["epub"]);
 	assert!(by_extension("CBZ").is_some());
+	assert!(by_extension("fb2.zip").is_some());
 }
 
 #[test]
@@ -525,4 +562,126 @@ fn test_mock_publication_drives_readium_search_and_outline() {
 
 	let missing = mock.read_resource("missing.xhtml");
 	assert!(matches!(missing, Err(ReadiumError::ResourceNotFound(_))));
+}
+
+#[tokio::test]
+async fn test_fb2_end_to_end_via_registry_and_readium() {
+	use std::io::Write;
+
+	let sample_fb2 = br#"<?xml version="1.0" encoding="UTF-8"?>
+<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0">
+  <description>
+    <title-info>
+      <author><first-name>Ursula</first-name><last-name>Le Guin</last-name></author>
+      <book-title>Earthsea Sample</book-title>
+      <lang>en</lang>
+    </title-info>
+  </description>
+  <body>
+    <section id="s1">
+      <title><p>A Wizard of Earthsea</p></title>
+      <p>The island of Gont rises above the sea.</p>
+    </section>
+    <section id="s2">
+      <title><p>The Shadow</p></title>
+      <p>Ged sailed beyond Gont in search of balance.</p>
+    </section>
+  </body>
+</FictionBook>"#;
+
+	let temp = tempfile::tempdir().expect("tempdir");
+	let fb2_path = temp.path().join("earthsea.fb2");
+	std::fs::write(&fb2_path, sample_fb2).expect("write fb2");
+
+	let fb2_zip_path = temp.path().join("earthsea.fb2.zip");
+	{
+		let file = std::fs::File::create(&fb2_zip_path).expect("create fb2.zip");
+		let mut zip = zip::ZipWriter::new(file);
+		zip.start_file("earthsea.fb2", zip::write::FileOptions::<()>::default())
+			.expect("start entry");
+		zip.write_all(sample_fb2).expect("write xml");
+		zip.finish().expect("finish zip");
+	}
+
+	// On-disk detection and capabilities for both .fb2 and .fb2.zip
+	for path in [&fb2_path, &fb2_zip_path] {
+		let handler = detect_path(path).expect("detect fb2");
+		assert_eq!(handler.descriptor().id, "fb2");
+		assert!(is_supported_path(path));
+
+		let caps = capabilities_for_path(path);
+		assert_eq!(caps.default_reader, Some(ReaderEngine::Reflowable));
+		assert!(caps.supports_readium);
+		assert!(caps.supports_search);
+
+		let async_caps = capabilities_for_path_async(path).await;
+		assert_eq!(async_caps, caps);
+
+		let mut pub_handle = open_publication(path).expect("open fb2 publication");
+		let manifest = ReadiumManifestGenerator::generate_manifest_from(
+			"https://example.com/api/v2/epub/42",
+			pub_handle.as_mut(),
+		)
+		.expect("generate manifest");
+		assert_eq!(manifest.metadata.title, "Earthsea Sample");
+		assert_eq!(manifest.reading_order.len(), 2);
+		assert_eq!(manifest.toc.len(), 2);
+
+		let positions = ReadiumManifestGenerator::generate_positions_from(
+			"https://example.com/api/v2/epub/42",
+			pub_handle.as_mut(),
+		)
+		.expect("generate positions");
+		assert!(positions.total >= 2);
+
+		let outline =
+			PublicationOutline::from_open(pub_handle.as_mut()).expect("fb2 outline");
+		assert_eq!(outline.spine.len(), 2);
+
+		let cancel = CancellationToken::new();
+		let search = search_open_publication(
+			pub_handle.as_mut(),
+			"https://example.com/api/v2/epub/42",
+			EpubSearchOptions::new("Gont"),
+			&cancel,
+		)
+		.expect("search fb2");
+		assert_eq!(search.results.len(), 2);
+	}
+
+	// Real on-disk dotfiles (.fb2 and .fb2.zip) with valid content must be ignored.
+	let dot_fb2 = temp.path().join(".fb2");
+	std::fs::write(&dot_fb2, sample_fb2).expect("write .fb2");
+	assert!(detect_path(&dot_fb2).is_none());
+	assert!(!is_supported_path(&dot_fb2));
+
+	let dot_fb2_zip = temp.path().join(".fb2.zip");
+	std::fs::copy(&fb2_zip_path, &dot_fb2_zip).expect("copy .fb2.zip");
+	assert!(detect_path(&dot_fb2_zip).is_none());
+	assert!(!is_supported_path(&dot_fb2_zip));
+
+	// Extensionless generic XML files must NOT match Fb2Format in Pass 2.
+	let extensionless_xml = temp.path().join("config");
+	std::fs::write(&extensionless_xml, b"<?xml version=\"1.0\"?><config/>")
+		.expect("write extensionless xml");
+	assert!(detect_path(&extensionless_xml).is_none());
+	assert!(!is_supported_path(&extensionless_xml));
+
+	// Upload validation via registry for book and series archive entries
+	let mut fb2_reader = Cursor::new(sample_fb2.to_vec());
+	assert!(validate_book_upload("earthsea.fb2", &mut fb2_reader).is_ok());
+	assert!(validate_series_upload_entry("earthsea.fb2", &mut &sample_fb2[..]).is_ok());
+
+	let fb2_zip_bytes = std::fs::read(&fb2_zip_path).expect("read fb2.zip");
+	let mut fb2_zip_reader = Cursor::new(fb2_zip_bytes.clone());
+	assert!(validate_book_upload("earthsea.fb2.zip", &mut fb2_zip_reader).is_ok());
+	assert!(
+		validate_series_upload_entry("earthsea.fb2.zip", &mut &fb2_zip_bytes[..]).is_ok()
+	);
+
+	let mut bad_fb2 = Cursor::new(b"not xml at all".to_vec());
+	assert!(validate_book_upload("fake.fb2", &mut bad_fb2).is_err());
+	assert!(
+		validate_series_upload_entry("subdir/.fb2.zip", &mut &fb2_zip_bytes[..]).is_err()
+	);
 }

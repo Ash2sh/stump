@@ -3,10 +3,12 @@ import { resolveFormatCapabilities, UNKNOWN_FORMAT_CAPABILITIES } from '@stump/c
 import { resolveReader } from '../registry'
 
 describe('reader registry', () => {
-	it('resolves EPUB capabilities to the Readium reader', () => {
-		const registration = resolveReader(resolveFormatCapabilities('epub'))
-		expect(registration?.id).toBe('readium')
-		expect(registration?.engine).toBe('REFLOWABLE')
+	it('resolves EPUB and FB2 capabilities to the Readium reader', () => {
+		for (const ext of ['epub', 'fb2', 'fb2.zip']) {
+			const registration = resolveReader(resolveFormatCapabilities(ext))
+			expect(registration?.id).toBe('readium')
+			expect(registration?.engine).toBe('REFLOWABLE')
+		}
 	})
 
 	it('resolves CBZ, CBR, ZIP, and RAR capabilities to the image-paged reader', () => {

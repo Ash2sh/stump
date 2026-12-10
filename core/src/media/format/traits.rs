@@ -89,25 +89,37 @@ impl FormatDescriptor {
 	}
 }
 
-pub(crate) fn matches_extension_list(file_name: &str, extensions: &[&str]) -> bool {
+pub(crate) fn match_extension_from_list<'a>(
+	file_name: &str,
+	extensions: &'a [&'a str],
+) -> Option<&'a str> {
 	if file_name.ends_with(['/', '\\']) {
-		return false;
+		return None;
 	}
-	let Some(base_name) = file_name.rsplit(['/', '\\']).next() else {
-		return false;
-	};
-	extensions.iter().any(|ext| {
-		let suffix_len = ext.len();
-		if base_name.len() <= suffix_len + 1 {
-			return false;
-		}
-		let split_idx = base_name.len() - suffix_len;
-		if !base_name.is_char_boundary(split_idx) {
-			return false;
-		}
-		let (stem, suffix) = base_name.split_at(split_idx);
-		stem.ends_with('.') && suffix.eq_ignore_ascii_case(ext)
-	})
+	let base_name = file_name.rsplit(['/', '\\']).next()?;
+	if base_name.is_empty() || base_name.starts_with('.') {
+		return None;
+	}
+	extensions
+		.iter()
+		.copied()
+		.filter(|ext| {
+			let suffix_len = ext.len();
+			if base_name.len() <= suffix_len + 1 {
+				return false;
+			}
+			let split_idx = base_name.len() - suffix_len;
+			if !base_name.is_char_boundary(split_idx) {
+				return false;
+			}
+			let (stem, suffix) = base_name.split_at(split_idx);
+			stem.ends_with('.') && suffix.eq_ignore_ascii_case(ext)
+		})
+		.max_by_key(|ext| ext.len())
+}
+
+pub(crate) fn matches_extension_list(file_name: &str, extensions: &[&str]) -> bool {
+	match_extension_from_list(file_name, extensions).is_some()
 }
 
 /// Object-safe combination of `Read + Seek` for upload validation.

@@ -6,9 +6,11 @@ use crate::{
 	fs_utils::ContentType,
 	media::{
 		format::{
-			EpubFormat, MediaFormatHandler, OpenPublication, PdfFormat,
+			EpubFormat, Fb2Format, MediaFormatHandler, OpenPublication, PdfFormat,
 			PublicationOutline, RarFormat, ReadSeek, ZipFormat,
-			traits::{matches_extension_list, validate_magic_bytes},
+			traits::{
+				match_extension_from_list, matches_extension_list, validate_magic_bytes,
+			},
 		},
 		processor::error::MediaProcessorError,
 	},
@@ -19,10 +21,10 @@ const MAX_SIDECAR_JSON_BYTES: usize = 2 * 1024 * 1024;
 /// Ordered list of registered media format handlers.
 ///
 /// Specific container subtypes MUST appear before generic containers (e.g.,
-/// `EpubFormat` before `ZipFormat`) so `.epub` files whose container magic sniffs
-/// as `application/zip` resolve unambiguously.
+/// `EpubFormat` and `Fb2Format` before `ZipFormat`) so `.epub` and `.fb2.zip`
+/// files whose container magic sniffs as `application/zip` resolve unambiguously.
 static HANDLERS: &[&dyn MediaFormatHandler] =
-	&[&EpubFormat, &PdfFormat, &RarFormat, &ZipFormat];
+	&[&EpubFormat, &Fb2Format, &PdfFormat, &RarFormat, &ZipFormat];
 
 /// Sidecar companion formats permitted alongside books in series `.zip` uploads.
 const SERIES_SIDECAR_TYPES: &[(&str, &[&str])] = &[
@@ -83,6 +85,17 @@ pub fn by_upload_file_name(file_name: &str) -> Option<&'static dyn MediaFormatHa
 		.iter()
 		.copied()
 		.find(|handler| handler.descriptor().matches_upload_file_name(file_name))
+}
+
+/// Return the longest registered extension (including compound extensions like `"fb2.zip"`)
+/// matching `file_name`.
+pub fn matched_extension_for_file_name(file_name: &str) -> Option<&'static str> {
+	HANDLERS
+		.iter()
+		.filter_map(|handler| {
+			match_extension_from_list(file_name, handler.descriptor().extensions)
+		})
+		.max_by_key(|ext| ext.len())
 }
 
 fn sniff_content_type_sync(path: &Path) -> Option<ContentType> {
@@ -149,6 +162,12 @@ fn detect_by_name_and_sniff(
 				.find(|handler| handler.descriptor().matches_fallback_content_type(ct))
 			{
 				return Some(fallback);
+			}
+
+			// Do not treat arbitrary generic XML files (e.g., an extensionless config file)
+			// as FB2 in Pass 2; `.fb2` files with XML sniffing already match in Pass 1.
+			if ct == ContentType::XML {
+				return None;
 			}
 
 			return HANDLERS

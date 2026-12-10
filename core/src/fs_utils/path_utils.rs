@@ -49,6 +49,22 @@ impl PathUtils for Path {
 				tracing::warn!(path = ?self, "Failed to get file name");
 				String::default()
 			});
+
+		if let Some(matched_ext) =
+			crate::media::format::registry::matched_extension_for_file_name(&file_name)
+		{
+			let split_idx = file_name.len() - matched_ext.len();
+			if split_idx > 1 && file_name.is_char_boundary(split_idx) {
+				let extension = file_name[split_idx..].to_string();
+				let file_stem = file_name[..split_idx - 1].to_string();
+				return FileParts {
+					file_name,
+					file_stem,
+					extension,
+				};
+			}
+		}
+
 		let file_stem = self
 			.file_stem()
 			.and_then(OsStrUtils::try_to_string)
@@ -74,6 +90,14 @@ impl PathUtils for Path {
 	}
 
 	fn naive_content_type(&self) -> ContentType {
+		if let Some(matched_ext) = self
+			.file_name()
+			.and_then(|n| n.to_str())
+			.and_then(crate::media::format::registry::matched_extension_for_file_name)
+		{
+			return ContentType::from_extension(matched_ext);
+		}
+
 		let extension = self
 			.extension()
 			.and_then(|e| e.to_str())

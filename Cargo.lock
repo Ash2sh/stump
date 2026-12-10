@@ -9729,6 +9729,7 @@ dependencies = [
  "derive_builder",
  "dirs 5.0.1",
  "email",
+ "encoding_rs",
  "epub",
  "futures",
  "globset",

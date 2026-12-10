@@ -12,7 +12,7 @@ use crate::CoreError;
 pub enum ContentType {
 	#[strum(serialize = "application/xhtml+xml")]
 	XHTML,
-	#[strum(serialize = "application/xml")]
+	#[strum(to_string = "application/xml", serialize = "text/xml")]
 	XML,
 	#[strum(serialize = "text/html")]
 	HTML,
@@ -20,6 +20,8 @@ pub enum ContentType {
 	PDF,
 	#[strum(serialize = "application/epub+zip")]
 	EPUB_ZIP,
+	#[strum(serialize = "application/x-fictionbook+xml")]
+	FB2,
 	#[strum(serialize = "application/zip")]
 	ZIP,
 	#[strum(serialize = "application/vnd.comicbook+zip")]
@@ -91,6 +93,7 @@ impl ContentType {
 			"html" => ContentType::HTML,
 			"pdf" => ContentType::PDF,
 			"epub" => ContentType::EPUB_ZIP,
+			"fb2" | "fb2.zip" => ContentType::FB2,
 			"zip" => ContentType::ZIP,
 			"cbz" => ContentType::COMIC_ZIP,
 			"rar" => ContentType::RAR,
@@ -208,6 +211,11 @@ impl ContentType {
 		infer_mime(path)
 			.map(|mime| mime.parse().unwrap_or_default())
 			.unwrap_or_else(|| {
+				if let Some(matched) = path.file_name().and_then(|n| n.to_str()).and_then(
+					crate::media::format::registry::matched_extension_for_file_name,
+				) {
+					return ContentType::from_extension(matched);
+				}
 				ContentType::from_extension(
 					path.extension()
 						.unwrap_or_default()
@@ -222,6 +230,11 @@ impl ContentType {
 			.await
 			.map(|mime| mime.parse().unwrap_or_default())
 			.unwrap_or_else(|| {
+				if let Some(matched) = path.file_name().and_then(|n| n.to_str()).and_then(
+					crate::media::format::registry::matched_extension_for_file_name,
+				) {
+					return ContentType::from_extension(matched);
+				}
 				ContentType::from_extension(
 					path.extension()
 						.unwrap_or_default()
@@ -310,6 +323,8 @@ impl ContentType {
 		matches!(
 			(self, parent),
 			(ContentType::EPUB_ZIP, ContentType::ZIP)
+				| (ContentType::FB2, ContentType::XML)
+				| (ContentType::FB2, ContentType::ZIP)
 				| (ContentType::COMIC_ZIP, ContentType::ZIP)
 				| (ContentType::COMIC_RAR, ContentType::RAR)
 		)
@@ -352,6 +367,7 @@ impl ContentType {
 			ContentType::HTML => "html",
 			ContentType::PDF => "pdf",
 			ContentType::EPUB_ZIP => "epub",
+			ContentType::FB2 => "fb2",
 			ContentType::ZIP => "zip",
 			ContentType::COMIC_ZIP => "cbz",
 			ContentType::RAR => "rar",
@@ -408,6 +424,7 @@ impl TryFrom<ContentType> for image::ImageFormat {
 			ContentType::HTML => Err(unsupported_error("ContentType::HTML")),
 			ContentType::PDF => Err(unsupported_error("ContentType::PDF")),
 			ContentType::EPUB_ZIP => Err(unsupported_error("ContentType::EPUB_ZIP")),
+			ContentType::FB2 => Err(unsupported_error("ContentType::FB2")),
 			ContentType::ZIP => Err(unsupported_error("ContentType::ZIP")),
 			ContentType::COMIC_ZIP => Err(unsupported_error("ContentType::COMIC_ZIP")),
 			ContentType::RAR => Err(unsupported_error("ContentType::RAR")),
@@ -637,5 +654,15 @@ mod tests {
 		// Not EPUB archives
 		assert!(!ContentType::ZIP.is_epub());
 		assert!(!ContentType::COMIC_ZIP.is_epub());
+	}
+
+	#[test]
+	fn test_content_type_xml_parsing_and_display() {
+		assert_eq!(
+			"application/xml".parse::<ContentType>().unwrap(),
+			ContentType::XML
+		);
+		assert_eq!("text/xml".parse::<ContentType>().unwrap(), ContentType::XML);
+		assert_eq!(ContentType::XML.to_string(), "application/xml");
 	}
 }

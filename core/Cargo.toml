@@ -21,6 +21,7 @@ derive_builder.workspace = true
 derivative.workspace = true
 dirs = "5.0.1"
 email = { path = "../crates/email" }
+encoding_rs = "0.8"
 epub.workspace = true
 futures.workspace = true
 globset = "0.4.14"

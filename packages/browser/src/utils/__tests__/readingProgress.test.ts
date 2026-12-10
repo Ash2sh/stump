@@ -3,6 +3,8 @@ import { isEbookExtension, isEbookReadProgress, readProgressPercent } from '../r
 describe('readingProgress', () => {
 	it('detects locator progress models from extension fallback or explicit capabilities', () => {
 		expect(isEbookExtension('epub')).toBe(true)
+		expect(isEbookExtension('fb2')).toBe(true)
+		expect(isEbookExtension('fb2.zip')).toBe(true)
 		expect(isEbookExtension('cbz')).toBe(false)
 		expect(isEbookExtension('txt', { progressModel: 'LOCATOR' })).toBe(true)
 		expect(isEbookExtension('epub', { progressModel: 'PAGED' })).toBe(false)
